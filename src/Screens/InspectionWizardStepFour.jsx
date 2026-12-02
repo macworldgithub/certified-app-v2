@@ -16,11 +16,9 @@ import { useDispatch, useSelector } from "react-redux";
 import { setInspectionData } from "../redux/slices/inspectionSlice";
 import AppIcon from "../components/AppIcon";
 import SafeAreaWrapper from "../components/SafeAreaWrapper";
-import * as ImagePicker from "react-native-image-picker";
 import DateTimePicker from "@react-native-community/datetimepicker";
-import API_BASE_URL from "../../utils/config";
+import { pickInspectionPhotos, uploadInspectionPhoto } from "../../utils/inspectionMedia";
 import { signUrl } from "../../utils/inspectionFunctions";
-import { launchCamera, launchImageLibrary } from "react-native-image-picker";
 
 export default function InspectionWizardStepFour({ navigation }) {
   const dispatch = useDispatch();
@@ -117,53 +115,15 @@ export default function InspectionWizardStepFour({ navigation }) {
   const pickAndUploadImage = async (source) => {
     if (uploading) return;
 
-    const options = {
-      mediaType: "photo",
-      quality: 0.8,
-    };
-
+    setUploading(true);
     try {
-      let result;
-      if (source === "camera") {
-        result = await launchCamera(options);
-      } else {
-        result = await launchImageLibrary(options);
-      }
-
-      if (!result || result.didCancel) {
-        console.log("User cancelled image picker");
-        return;
-      }
-
-      const asset = result.assets?.[0];
-      if (!asset) {
-        console.log("No image returned");
-        return;
-      }
-
-      const imageObj = {
-        key: asset.uri,
-        uri: asset.uri,
-        name: asset.fileName || "service-book.jpg",
-        type: asset.type || "image/jpeg",
-      };
-
-      setUploading(true);
-
-      // Simulate upload
-      setTimeout(() => {
-        dispatch(
-          setInspectionData({
-            field: "bookImages",
-            value: [...bookImages, imageObj],
-          }),
-        );
-        setUploading(false);
-      }, 1000);
+      const [asset] = await pickInspectionPhotos(source);
+      if (!asset) return;
+      const key = await uploadInspectionPhoto(asset);
+      dispatch(setInspectionData({ field: "bookImages", value: [...bookImages, { key }] }));
     } catch (error) {
-      console.log("Image picker error:", error);
-      setUploading(false);
-    }
+      Alert.alert("Photo Upload Failed", error.message);
+    } finally { setUploading(false); }
   };
 
   return (

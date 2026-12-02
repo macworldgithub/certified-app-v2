@@ -52,6 +52,14 @@ import ViewInspection from "./src/Screens/ViewInspection";
 import CaptureWithSilhouetteScreen from "./src/Screens/CaptureWithSilhouetteScreen";
 import ImageReviewScreen from "./src/Screens/ImageReviewScreen";
 enableScreens();
+import { withInspectionAvailability } from "./src/components/InspectionAvailability";
+const inspectionScreens = {
+  InspectionWizardStepOne, InspectionWizardStepTwo, InspectionWizardStepThree,
+  InspectionWizardStepFour, InspectionWizardStepFive, InspectionWizardStepSix,
+  CaptureWithSilhouetteScreen, ReviewInspection,
+};
+const guardedInspectionScreens = Object.fromEntries(Object.entries(inspectionScreens).map(([name, Screen]) => [name, withInspectionAvailability(Screen)]));
+
 const Stack = createNativeStackNavigator();
 
 export default function App() {
@@ -127,27 +135,27 @@ export default function App() {
                 />
                 <Stack.Screen
                   name="InspectionWizardStepOne"
-                  component={InspectionWizardStepOne}
+                  component={guardedInspectionScreens.InspectionWizardStepOne}
                 />
                 <Stack.Screen
                   name="InspectionWizardStepTwo"
-                  component={InspectionWizardStepTwo}
+                  component={guardedInspectionScreens.InspectionWizardStepTwo}
                 />
                 <Stack.Screen
                   name="InspectionWizardStepThree"
-                  component={InspectionWizardStepThree}
+                  component={guardedInspectionScreens.InspectionWizardStepThree}
                 />
                 <Stack.Screen
                   name="InspectionWizardStepFour"
-                  component={InspectionWizardStepFour}
+                  component={guardedInspectionScreens.InspectionWizardStepFour}
                 />
                 <Stack.Screen
                   name="InspectionWizardStepFive"
-                  component={InspectionWizardStepFive}
+                  component={guardedInspectionScreens.InspectionWizardStepFive}
                 />
                 <Stack.Screen
                   name="InspectionWizardStepSix"
-                  component={InspectionWizardStepSix}
+                  component={guardedInspectionScreens.InspectionWizardStepSix}
                 />
                 <Stack.Screen name="EngineImage" component={EngineImage} />
                 <Stack.Screen name="VINPlate" component={VINPlate} />
@@ -155,7 +163,7 @@ export default function App() {
                 <Stack.Screen name="InteriorBack" component={InteriorBack} />
                 <Stack.Screen
                   name="ReviewInspection"
-                  component={ReviewInspection}
+                  component={guardedInspectionScreens.ReviewInspection}
                 />
                 <Stack.Screen
                   name="ViewInspection"
@@ -164,7 +172,7 @@ export default function App() {
                 />
                 <Stack.Screen
                   name="CaptureWithSilhouette"
-                  component={CaptureWithSilhouetteScreen}
+                  component={guardedInspectionScreens.CaptureWithSilhouetteScreen}
                   options={{ headerShown: false }}
                 />
 

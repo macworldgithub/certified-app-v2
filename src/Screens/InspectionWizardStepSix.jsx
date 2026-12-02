@@ -14,16 +14,15 @@ import {
 } from "react-native";
 import tw from "tailwind-react-native-classnames";
 import { useDispatch, useSelector } from "react-redux";
-import * as ImagePicker from "react-native-image-picker";
 import {
   setInspectionData,
-  resetInspection,
 } from "../redux/slices/inspectionSlice";
 import AppIcon from "../components/AppIcon";
 import SafeAreaWrapper from "../components/SafeAreaWrapper";
 import API_BASE_URL from "../../utils/config";
 import { signUrl } from "../../utils/inspectionFunctions";
-import axios from "axios";
+import { pickInspectionPhotos, uploadInspectionPhoto } from "../../utils/inspectionMedia";
+import { inspectionFetch } from "../../utils/inspectionNetwork";
 
 export default function InspectionWizardStepSix({ navigation }) {
   const dispatch = useDispatch();
@@ -64,45 +63,9 @@ export default function InspectionWizardStepSix({ navigation }) {
     try {
       setUploading(true);
 
-      const options = {
-        mediaType: "photo",
-        quality: 0.8,
-      };
-
-      let result;
-      if (source === "camera") {
-        result = await ImagePicker.launchCamera(options);
-      } else {
-        result = await ImagePicker.launchImageLibrary({
-          ...options,
-          selectionLimit: 0,
-        });
-        // selectionLimit: 0 allows multiple selection on iOS 14+
-      }
-
-      if (result.didCancel || !result.assets?.length) return;
-
-      for (const asset of result.assets) {
-        const uri = asset.uri;
-        // get presigned URL
-        const res = await fetch(`${API_BASE_URL}/inspections/presigned`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ fileType: "image/jpeg" }),
-        });
-        if (!res.ok) throw new Error("Presigned failed");
-        const { url: presignedUrl, key } = await res.json();
-
-        // upload file
-        const imgResp = await fetch(uri);
-        const blob = await imgResp.blob();
-        const uploadRes = await fetch(presignedUrl, {
-          method: "PUT",
-          body: blob,
-          headers: { "Content-Type": "image/jpeg" },
-        });
-        if (!uploadRes.ok) throw new Error("Upload failed");
-
+      const assets = await pickInspectionPhotos(source, source === "camera" ? 1 : 0);
+      for (const asset of assets) {
+        const key = await uploadInspectionPhoto(asset);
         // add to state
         setDamageImages((prev) => [
           ...prev,
@@ -154,33 +117,9 @@ export default function InspectionWizardStepSix({ navigation }) {
   const pickAndUploadDamageImage = async () => {
     try {
       setUploading(true);
-      const result = await ImagePicker.launchImageLibrary({
-        mediaType: "photo",
-        quality: 0.8,
-      });
-
-      if (result.didCancel || !result.assets?.[0]?.uri) {
-        setUploading(false);
-        return;
-      }
-
-      const uri = result.assets[0].uri;
-      const res = await fetch(`${API_BASE_URL}/inspections/presigned`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ fileType: "image/jpeg" }),
-      });
-      if (!res.ok) throw new Error("Presigned failed");
-      const { url: presignedUrl, key } = await res.json();
-
-      const imgResp = await fetch(uri);
-      const blob = await imgResp.blob();
-      const uploadRes = await fetch(presignedUrl, {
-        method: "PUT",
-        body: blob,
-        headers: { "Content-Type": "image/jpeg" },
-      });
-      if (!uploadRes.ok) throw new Error("Upload failed");
+      const [asset] = await pickInspectionPhotos("gallery");
+      if (!asset) return;
+      const key = await uploadInspectionPhoto(asset);
 
       setDamageData((prev) => ({ ...prev, key }));
       const signed = await signUrl(key);
@@ -221,7 +160,7 @@ export default function InspectionWizardStepSix({ navigation }) {
             damageData.severity.slice(1),
           repairRequired: damageData.repairRequired ? "Yes" : "No",
         };
-        const res = await fetch(
+        const res = await inspectionFetch(
           `${API_BASE_URL}/inspections/${inspectionId}/damages`,
           {
             method: "POST",
@@ -282,7 +221,7 @@ export default function InspectionWizardStepSix({ navigation }) {
             damageData.severity.slice(1),
           repairRequired: damageData.repairRequired ? "Yes" : "No",
         };
-        const res = await fetch(
+        const res = await inspectionFetch(
           `${API_BASE_URL}/inspections/${inspectionId}/damages/${old._id}`,
           {
             method: "PATCH",
@@ -312,7 +251,7 @@ export default function InspectionWizardStepSix({ navigation }) {
 
     if (inspectionId && dmg._id) {
       try {
-        const res = await fetch(
+        const res = await inspectionFetch(
           `${API_BASE_URL}/inspections/${inspectionId}/damages/${dmg._id}`,
           { method: "DELETE" },
         );

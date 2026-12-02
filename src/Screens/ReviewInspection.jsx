@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import {
   View,
   Text,
@@ -6,7 +6,6 @@ import {
   TouchableOpacity,
   SafeAreaView,
   Alert,
-  Image,
   TextInput,
 } from "react-native";
 import tw from "tailwind-react-native-classnames";
@@ -20,14 +19,26 @@ import {
 } from "../redux/slices/inspectionSlice";
 import API_BASE_URL from "../../utils/config";
 import SignedImage from "../components/SignedImage";
+import { inspectionFetch, newRequestId } from "../../utils/inspectionNetwork";
+import { INSPECTION_FLOW } from "../../utils/InspectionFlowConfig";
+import {
+  inspectionImages,
+  isUploadedImage,
+  missingInspectionImages,
+} from "../../utils/inspectionRequirements";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { buildSubmissionPayload } from "../../utils/inspectionSubmission";
 
 export default function ReviewInspection({ navigation }) {
   const dispatch = useDispatch();
   const [editingField, setEditingField] = useState(null);
   const inspection = useSelector((state) => state.inspection);
-  console.log(inspection, "INSPECTION...");
-  const { images } = inspection;
-  console.log(images, "IMAGES...");
+  const images = inspectionImages(inspection);
+  const user = useSelector((state) => state.auth.user);
+  const [submitting, setSubmitting] = useState(false);
+  const submitLock = useRef(false);
+  const [tempValues, setTempValues] = useState({});
+  const missingImages = missingInspectionImages(inspection);
   const {
     _id,
     vin,
@@ -65,180 +76,23 @@ export default function ReviewInspection({ navigation }) {
     generalComments,
   } = inspection;
 
-  // Helper – normalize image objects
-  function prepareImageAnalysis(img) {
-    if (!img) {
-      return { original: "", damages: [] };
-    }
-
-    const original = img.original || img.uri || String(img) || "";
-
-    const rawDamages = Array.isArray(img.damages) ? img.damages : [];
-
-    const damages = rawDamages.map((d) => {
-      const bbox = Array.isArray(d.bbox)
-        ? d.bbox
-        : Array.isArray(d.boundingBox)
-          ? d.boundingBox
-          : [0, 0, 0, 0];
-      return {
-        boundingBox: bbox.map(Number).slice(0, 4),
-        description: String(d.description || d.text || ""),
-        type: String(d.type || "unknown"),
-      };
-    });
-
-    return {
-      original: original.trim(),
-      analyzed: img.analyzedUrl || img.analyzed || undefined,
-      damages,
-    };
-  }
-
-  function toIsoDate(d) {
-    if (!d) return undefined;
-    if (d.includes("-")) return d; // already in ISO format
-
-    const parts = d.split("/");
-    if (parts.length === 3) {
-      const [day, month, year] = parts;
-      return `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`;
-    } else if (parts.length === 2) {
-      const [month, year] = parts;
-      return `${year}-${month.padStart(2, "0")}-01`;
-    }
-    return undefined;
-  }
-
   const handleSubmit = async () => {
+    if (submitLock.current) return;
+    if (missingImages.length) {
+      Alert.alert(
+        "Required Photos Missing",
+        "Add all required vehicle photos below before submitting.",
+      );
+      return;
+    }
+    submitLock.current = true;
+    setSubmitting(true);
     try {
-      const safeEngineNumber = (
-        inspection.engineNumber || "NOT_SET_" + Date.now().toString().slice(-6)
-      ).trim();
-
-      const safeMileAge = Number(mileAge) || 0;
-      const safeOdometer = odometer ? Number(odometer) : undefined;
-
-      const safeDamagePresent =
-        damagePresent === true ||
-        damagePresent === "Yes" ||
-        damagePresent === "true";
-
-      const safeRoadTest =
-        roadTest === true || roadTest === "Yes" || roadTest === "true";
-
-      const safeBookImages = (inspection.bookImages || [])
-        .map((img) => {
-          if (typeof img === "string") return img;
-          if (img?.key) return img.key;
-          return null;
-        })
-        .filter(Boolean);
-
-      // ✅ ALL IMAGE KEYS (single source of truth)
-      const IMAGE_KEYS = [
-        "frontImage",
-        "LHFImage",
-        "leftImage",
-        "LHRImage",
-        "rearImage",
-        "RHRImage",
-        "rightImage",
-        "RHFImage",
-        "RoofImage",
-        "UnderbonnetImage",
-        "InsideBonnetImage",
-        "DriversSeatImage",
-        "FrontPassengerSeatImage",
-        "RearSeatImage",
-        "compliancePlateImage",
-        "OdoImage",
-        "InfotainmentImage",
-        "KeysImage",
-      ];
-
-      // ✅ Build images dynamically
-      const imagePayload = {};
-
-      IMAGE_KEYS.forEach((key) => {
-        imagePayload[key] = prepareImageAnalysis(images?.[key]) || {
-          original: "",
-          damages: [],
-        };
-      });
-
-      const payload = {
-        vin: vin?.trim() || "",
-        make: make?.trim() || "",
-        carModel: model?.trim() || "",
-        year: year?.trim() || "",
-        engineNumber: safeEngineNumber,
-
-        mileAge: safeMileAge,
-
-        registrationPlate: registrationPlate?.trim() || "",
-        registrationExpiry: toIsoDate(registrationExpiry),
-        buildDate: toIsoDate(buildDate),
-        complianceDate: toIsoDate(complianceDate),
-
-        inspectorEmail:
-          inspection.inspectorEmail || "muhammadanasrashid18@gmail.com",
-
-        // ✅ THIS IS THE MAIN FIX
-        ...imagePayload,
-
-        odometer: safeOdometer,
-
-        odometerImage:
-          images?.OdoImage?.original || images?.odometerImage || "",
-
-        fuelType: fuelType?.trim() || "",
-        driveTrain: driveTrain?.trim() || "",
-        transmission: transmission?.trim() || "",
-        bodyType: bodyType?.trim() || "",
-        color: color?.trim() || "",
-
-        frontWheelDiameter: frontWheelDiameter?.trim() || "",
-        rearWheelDiameter: rearWheelDiameter?.trim() || "",
-        keysPresent: keysPresent?.trim() || "1",
-
-        serviceBookPresent:
-          serviceBookPresent === "Yes" ||
-          serviceBookPresent === true ||
-          serviceBookPresent === "true",
-        bookImages: safeBookImages,
-        serviceHistoryPresent:
-          serviceHistoryPresent === "Yes" ||
-          serviceHistoryPresent === true ||
-          serviceHistoryPresent === "true",
-        lastServiceDate: toIsoDate(inspection.lastServiceDate) || "",
-        odometerAtLastService: Number(inspection.odometerAtLastService) || 0,
-        serviceCenterName: inspection.serviceCenterName?.trim() || "",
-        serviceRecordDocumentKey:
-          inspection.serviceRecordDocumentKey?.trim() || "",
-
-        // spareWheelCondition: inspection.spareWheelCondition?.trim() || "",
-
-        tyreConditionFrontLeft:
-          frontLeftWheelCondition?.trim() ||
-          tyreConditionFrontLeft?.trim() ||
-          "",
-        tyreConditionFrontRight:
-          frontRightWheelCondition?.trim() ||
-          tyreConditionFrontRight?.trim() ||
-          "",
-        tyreConditionRearRight:
-          rearRightWheelCondition?.trim() ||
-          tyreConditionRearRight?.trim() ||
-          "",
-        tyreConditionRearLeft:
-          rearLeftWheelCondition?.trim() || tyreConditionRearLeft?.trim() || "",
-
-        damagePresent: safeDamagePresent,
-        roadTest: safeRoadTest,
-        roadTestComments: roadTestComments?.trim() || "",
-        generalComments: generalComments?.trim() || "",
-      };
+      const storedUser = JSON.parse(
+        (await AsyncStorage.getItem("userData")) || "null",
+      );
+      const inspectorEmail = user?.email || storedUser?.email;
+      const payload = buildSubmissionPayload(inspection, inspectorEmail);
 
       const isEdit = !!_id;
       const apiUrl = isEdit
@@ -246,35 +100,31 @@ export default function ReviewInspection({ navigation }) {
         : `${API_BASE_URL}/inspections`;
       const apiMethod = isEdit ? "PUT" : "POST";
 
-      console.log("=== API CALL TRIGGERED ===");
-      console.log("Method:", apiMethod);
-      console.log("Endpoint URL:", apiUrl);
-      console.log("Payload VIN:", payload.vin);
-      console.log("Is Edit Mode:", isEdit);
-      console.log("==========================");
-
-      const response = await fetch(apiUrl, {
+      // Persist the payload and stable key before sending; an uncertain result can be safely retried.
+      const draftKey = `inspection-submission:${inspectorEmail}:${inspection._id || inspection.vin}`;
+      const previous = JSON.parse(
+        (await AsyncStorage.getItem(draftKey)) || "null",
+      );
+      const serialized = JSON.stringify(payload);
+      const idempotencyKey =
+        previous?.serialized === serialized
+          ? previous.idempotencyKey
+          : newRequestId();
+      await AsyncStorage.setItem(
+        draftKey,
+        JSON.stringify({ serialized, idempotencyKey }),
+      );
+      const response = await inspectionFetch(apiUrl, {
         method: apiMethod,
         headers: {
           "Content-Type": "application/json",
+          "X-Idempotency-Key": idempotencyKey,
         },
-        body: JSON.stringify(payload),
+        body: serialized,
       });
 
-      if (!response.ok) {
-        let errorText = "";
-        try {
-          const errBody = await response.json();
-          errorText = errBody.message || JSON.stringify(errBody);
-        } catch {
-          errorText = await response.text().catch(() => "");
-        }
-        throw new Error(
-          `Server responded ${response.status}: ${errorText || "No message"}`,
-        );
-      }
-
       await response.json();
+      await AsyncStorage.removeItem(draftKey);
 
       Alert.alert("Success", "Inspection submitted successfully!");
 
@@ -288,12 +138,15 @@ export default function ReviewInspection({ navigation }) {
       console.error("Submission error:", err);
       Alert.alert(
         "Submission Failed",
-        err.message?.includes("500")
-          ? "Server error (500) – please check backend logs"
-          : err.message || "Cannot connect to server.",
+        err.message ||
+          "Please check your connection and try again. Your inspection has been kept.",
       );
+    } finally {
+      submitLock.current = false;
+      setSubmitting(false);
     }
   };
+
   const renderSection = (title, children) => (
     <View style={tw`mb-6 bg-white border border-gray-200 rounded-xl p-4`}>
       <Text style={tw`text-gray-500 text-sm font-medium mb-3 uppercase`}>
@@ -306,7 +159,9 @@ export default function ReviewInspection({ navigation }) {
   // Editable text field — dispatches to Redux on change
   const renderEditField = (label, field, value, keyboardType = "default") => {
     const isEditing = editingField === field;
-    const [tempValue, setTempValue] = useState(value || "");
+    const tempValue = tempValues[field] ?? String(value ?? "");
+    const setTempValue = (next) =>
+      setTempValues((values) => ({ ...values, [field]: next }));
 
     return (
       <View style={tw`py-2 border-b border-gray-100`}>
@@ -333,7 +188,7 @@ export default function ReviewInspection({ navigation }) {
         </View>
 
         <TextInput
-          value={isEditing ? tempValue : value || ""}
+          value={String((isEditing ? tempValue : value) ?? "")}
           editable={isEditing}
           onChangeText={(text) => setTempValue(text)}
           keyboardType={keyboardType}
@@ -356,7 +211,9 @@ export default function ReviewInspection({ navigation }) {
     options = ["Pass", "Fail"],
   ) => {
     const isEditing = editingField === field;
-    const [tempValue, setTempValue] = useState(value);
+    const tempValue = tempValues[field] ?? value;
+    const setTempValue = (next) =>
+      setTempValues((values) => ({ ...values, [field]: next }));
 
     return (
       <View style={tw`py-2.5 border-b border-gray-100`}>
@@ -411,32 +268,16 @@ export default function ReviewInspection({ navigation }) {
     );
   };
 
-  const IMAGE_FIELDS = [
-    { key: "frontImage", label: "Front Image" },
-    { key: "LHFImage", label: "LHF Image" },
-    { key: "leftImage", label: "Left Side Image" },
-    { key: "LHRImage", label: "LHR Image" },
-    { key: "rearImage", label: "Rear Image" },
-    { key: "RHRImage", label: "RHR Image" },
-    { key: "RightImage", label: "Right Side Image" },
-    { key: "RHFImage", label: "RHF Image" },
-    { key: "RoofImage", label: "Roof Image" },
-    { key: "UnderbonnetImage", label: "Under Bonnet Image" },
-    { key: "InsideBonnetImage", label: "Inside Bonnet Image" },
-    { key: "DriversSeatImage", label: "Driver Seat Image" },
-    { key: "FrontPassengerSeatImage", label: "Front Passenger Seat Image" },
-    { key: "RearSeatImage", label: "Rear Seat Image" },
-    { key: "compliancePlateImage", label: "Compliance Plate" },
-    { key: "OdoImage", label: "Odometer Image" },
-    { key: "InfotainmentImage", label: "Infotainment Image" },
-    { key: "KeysImage", label: "Keys Image" },
-  ];
-
-  const uploadedCount = IMAGE_FIELDS.filter(
-    (img) => images?.[img.key]?.original || images?.[img.key],
+  const IMAGE_FIELDS = INSPECTION_FLOW.map((step, index) => ({
+    key: step.key,
+    label: step.title,
+    index,
+  }));
+  const uploadedCount = IMAGE_FIELDS.filter((img) =>
+    isUploadedImage(images[img.key]),
   ).length;
 
-  const renderImageCard = (label, imageObj) => {
+  const renderImageCard = (label, imageObj, stepIndex) => {
     const s3Key =
       typeof imageObj === "string"
         ? imageObj
@@ -444,12 +285,15 @@ export default function ReviewInspection({ navigation }) {
 
     return (
       <View
+        key={INSPECTION_FLOW[stepIndex].key}
         style={tw`w-full mb-4 bg-gray-50 border border-gray-200 rounded-xl overflow-hidden`}
       >
         <View
           style={tw`px-3 py-2 bg-white border-b border-gray-200 flex-row justify-between items-center`}
         >
-          <Text style={tw`text-gray-800 font-semibold text-sm`}>{label}</Text>
+          <Text style={tw`text-gray-800 font-semibold text-sm`}>
+            {label} (Required)
+          </Text>
 
           <View
             style={tw.style(
@@ -479,6 +323,19 @@ export default function ReviewInspection({ navigation }) {
             <Text style={tw`text-gray-400 font-medium`}>No Image Uploaded</Text>
           </View>
         )}
+        <TouchableOpacity
+          onPress={() =>
+            navigation.navigate("CaptureWithSilhouette", {
+              stepIndex,
+              returnToReview: true,
+            })
+          }
+          style={tw`p-3`}
+        >
+          <Text style={tw`text-green-800 text-center font-semibold`}>
+            {s3Key ? "Replace Photo" : "Add Photo — Camera or Gallery"}
+          </Text>
+        </TouchableOpacity>
       </View>
     );
   };
@@ -701,6 +558,7 @@ export default function ReviewInspection({ navigation }) {
             <>
               <View style={tw`mb-3`}>
                 <Text style={tw`text-gray-700 font-semibold`}>
+                  Required vehicle photos (service-book photos are optional):
                   Uploaded Images: {uploadedCount} / {IMAGE_FIELDS.length}
                 </Text>
               </View>
@@ -713,7 +571,7 @@ export default function ReviewInspection({ navigation }) {
                 if (!imageObj && img.key === "compliancePlateImage") {
                   imageObj = images?.VINPlate;
                 }
-                return renderImageCard(img.label, imageObj);
+                return renderImageCard(img.label, imageObj, img.index);
               })}
             </>,
           )}
@@ -725,10 +583,19 @@ export default function ReviewInspection({ navigation }) {
         >
           <TouchableOpacity
             onPress={handleSubmit}
+            disabled={
+              submitting || missingImages.length > 0 || editingField !== null
+            }
             style={tw`bg-green-700 py-4 rounded-xl items-center shadow-lg`}
           >
             <Text style={tw`text-white text-lg font-semibold`}>
-              {inspection._id ? "Save Changes" : "Submit For Approval"}
+              {submitting
+                ? "Submitting..."
+                : missingImages.length
+                  ? `Add ${missingImages.length} required photo(s)`
+                  : inspection._id
+                    ? "Save Changes"
+                    : "Submit For Approval"}
             </Text>
           </TouchableOpacity>
         </View>

@@ -20,7 +20,7 @@ export default function ImageReviewScreen({ navigation, route }) {
   const dispatch = useDispatch();
   const inspection = useSelector((state) => state.inspection);
 
-  const { partKey, title, stepIndex } = route.params;
+  const { partKey, title, stepIndex, returnToReview } = route.params;
 
   const [previewVisible, setPreviewVisible] = useState(false);
   const [previewUri, setPreviewUri] = useState(null);
@@ -33,10 +33,11 @@ export default function ImageReviewScreen({ navigation, route }) {
   };
 
   const handleNext = () => {
+    if (returnToReview) { navigation.navigate("ReviewInspection"); return; }
     const nextIndex = stepIndex + 1;
 
     if (nextIndex >= INSPECTION_FLOW.length) {
-      navigation.navigate("MainTabs");
+      navigation.navigate("InspectionWizardStepSix");
       return;
     }
 

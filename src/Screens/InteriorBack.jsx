@@ -15,7 +15,6 @@ import { useDispatch, useSelector } from "react-redux";
 import { setImages } from "../redux/slices/inspectionSlice";
 import mime from "mime";
 import API_BASE_URL from "../../utils/config";
-import axios from "axios";
 import SafeAreaWrapper from "../components/SafeAreaWrapper";
 import { API_BASE_URL_Prod } from "../../utils/config";
 import ImageViewing from "react-native-image-viewing";
@@ -123,130 +122,7 @@ export default function InteriorBack({ navigation }) {
 
   const handleBack = () => navigation.goBack();
 
-  const handleSubmit = async () => {
-    try {
-      console.log(
-        "Final Inspection Data:",
-        JSON.stringify(inspection, null, 2),
-      );
-
-      if (!inspection.vin || inspection.vin.length !== 17) {
-        Alert.alert("Invalid VIN", "VIN must be 17 characters.");
-        return;
-      }
-
-      const finalPayload = {
-        vin: inspection.vin,
-        make: inspection.make,
-        carModel: inspection.model,
-        year: inspection.year || "2025",
-        engineNumber: inspection.engineNumber || "123xyz",
-        mileAge: Number(inspection.mileAge) || 0,
-        registrationPlate: inspection.registrationPlate || "ABC-123",
-        registrationExpiry: inspection.registrationExpiry || null,
-        buildDate: inspection.buildDate || "2020-02-01",
-        complianceDate: inspection.complianceDate || "2020-04-15",
-        overallRating: 0,
-        inspectorEmail: "muhammadanasrashid18@gmail.com",
-
-        frontImage: inspection.images?.frontImage || {
-          original: "",
-          analyzed: "",
-        },
-        rearImage: inspection.images?.rearImage || {
-          original: "",
-          analyzed: "",
-        },
-        leftImage: inspection.images?.leftImage || {
-          original: "",
-          analyzed: "",
-        },
-        rightImage: inspection.images?.rightImage || {
-          original: "",
-          analyzed: "",
-        },
-        engineImage: inspection.images?.engineImage || {
-          original: "",
-          analyzed: "",
-        },
-        plateImage: inspection.images?.VINPlate || {
-          original: "",
-          analyzed: "",
-        },
-        interiorFrontImage: inspection.images?.InteriorFront || {
-          original: "",
-          analyzed: "",
-        },
-        interiorBackImage: inspection.images?.InteriorBack || {
-          original: "",
-          analyzed: "",
-        },
-
-        odometer: inspection.odometer || "45200",
-        odometerImage: inspection.odometerImage || "uploads/odometer.jpg",
-        fuelType: inspection.fuelType || "Petrol",
-        driveTrain: inspection.driveTrain || "AWD",
-        transmission: inspection.transmission || "Automatic",
-        bodyType: inspection.bodyType || "Sedan",
-        color: inspection.color || "Blue",
-        frontWheelDiameter: inspection.frontWheelDiameter || "17",
-        rearWheelDiameter: inspection.rearWheelDiameter || "17",
-
-        keysPresent: inspection.keysPresent ?? "true",
-        serviceBookPresent: inspection.serviceBookPresent ?? "true",
-        bookImages: (inspection.bookImages || [])
-          .filter((i) => i && i.key)
-          .map((i) => i.key),
-
-        serviceHistoryPresent: inspection.serviceHistoryPresent ?? "true",
-        lastServiceDate: inspection.lastServiceDate || "2025-10-15",
-        serviceCenterName: inspection.serviceCenterName || "Toyota Service",
-        odometerAtLastService: inspection.odometerAtLastService || 45200,
-        serviceRecordDocumentKey: inspection.serviceRecordDocumentKey || "",
-
-        tyreConditionFrontLeft: inspection.tyreConditionFrontLeft || "Good",
-        tyreConditionFrontRight: inspection.tyreConditionFrontRight || "Good",
-        tyreConditionRearRight: inspection.tyreConditionRearRight || "Fair",
-        tyreConditionRearLeft: inspection.tyreConditionRearLeft || "Fair",
-
-        damagePresent: inspection.damagePresent || "Yes",
-        damages: (inspection.damages || [])
-          .filter((d) => d && d.key)
-          .map((d) => ({
-            damageImage: d.key,
-            damageDescription: d.description || "",
-            damageSeverity:
-              d.severity?.charAt(0).toUpperCase() + d.severity?.slice(1) ||
-              "Minor",
-            repairRequired: d.repairRequired ? "Yes" : "No",
-          })),
-
-        roadTest: inspection.roadTest || "Yes",
-        roadTestComments: inspection.roadTestComments || "",
-        generalComments: inspection.generalComments || "",
-      };
-
-      console.log("Sending Payload:", JSON.stringify(finalPayload, null, 2));
-
-      if (inspection._id) {
-        await axios.put(
-          `${API_BASE_URL}/inspections/${inspection._id}`,
-          finalPayload,
-        );
-      } else {
-        await axios.post(`${API_BASE_URL}/inspections`, finalPayload);
-      }
-
-      // dispatch(resetInspection());
-      Alert.alert("Success", "Inspection submitted successfully!");
-      navigation.navigate("ReviewInspection");
-    } catch (err) {
-      const msg =
-        err.response?.data?.message || err.message || "Something went wrong";
-      console.error("Submit error:", msg);
-      Alert.alert("Submission Failed", msg);
-    }
-  };
+  const handleSubmit = () => navigation.navigate("ReviewInspection");
 
   return (
     <SafeAreaWrapper>

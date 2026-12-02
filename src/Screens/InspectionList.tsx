@@ -1,4 +1,5 @@
 // import React, { useState, useCallback, useEffect } from "react";
+import { inspectionFetch } from "../../utils/inspectionNetwork";
 // import {
 //   View,
 //   Text,
@@ -402,7 +403,7 @@ import {
   StyleSheet,
   ActivityIndicator,
 } from "react-native";
-import { useNavigation } from "@react-navigation/native";
+import { useNavigation, NavigationProp } from "@react-navigation/native";
 import debounce from "lodash.debounce";
 import CarCard from "../components/CarCard";
 import { useDispatch } from "react-redux";
@@ -426,7 +427,7 @@ type CarItem = {
 };
 
 export default function InspectionList() {
-  const navigation = useNavigation();
+  const navigation = useNavigation<NavigationProp<{ InspectionWizardStepOne: undefined; ViewInspection: { id: string } }>>();
   const dispatch = useDispatch();
   const [query, setQuery] = useState("");
   const [data, setData] = useState<CarItem[]>([]);
@@ -458,7 +459,7 @@ export default function InspectionList() {
         url += `&q=${encodeURIComponent(search)}`;
       }
 
-      const res = await fetch(url, {
+      const res = await inspectionFetch(url, {
         headers: { accept: "application/json" },
       });
 
@@ -513,7 +514,7 @@ export default function InspectionList() {
 
   const handleEdit = async (id: string) => {
     try {
-      const res = await fetch(`${API_BASE_URL}/inspections/${id}`, {
+      const res = await inspectionFetch(`${API_BASE_URL}/inspections/${id}`, {
         headers: { accept: "application/json" },
       });
       const inspection = await res.json();
@@ -521,7 +522,7 @@ export default function InspectionList() {
       dispatch(setInspection(inspection)); // store in redux
 
       console.log("xtz", inspection);
-      navigation.navigate("InspectionWizardStepOne" as never);
+      navigation.navigate("InspectionWizardStepOne");
     } catch (err) {
       console.error("Error fetching inspection:", err);
     }
@@ -531,7 +532,7 @@ export default function InspectionList() {
     if (!selectedVin) return;
 
     try {
-      const res = await fetch(`${API_BASE_URL}/inspections/${selectedVin}`, {
+      const res = await inspectionFetch(`${API_BASE_URL}/inspections/${selectedVin}`, {
         method: "DELETE",
         headers: {
           accept: "application/json",
@@ -560,7 +561,7 @@ export default function InspectionList() {
 
       const url = `${API_BASE_URL}/inspections/${vin}/analyze`;
 
-      const response = await fetch(url, {
+      const response = await inspectionFetch(url, {
         method: "POST",
         headers: {
           accept: "application/json",
@@ -608,7 +609,7 @@ export default function InspectionList() {
           <TouchableOpacity
             style={styles.addBtn}
             onPress={() =>
-              navigation.navigate("InspectionWizardStepOne" as never)
+              navigation.navigate("InspectionWizardStepOne")
             }
           >
             <Text style={styles.addBtnText}>Add Inspect</Text>

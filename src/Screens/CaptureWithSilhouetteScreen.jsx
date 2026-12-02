@@ -7,6 +7,8 @@ import {
   Modal,
   ActivityIndicator,
   Alert,
+  Linking,
+  AppState,
 } from "react-native";
 import tw from "tailwind-react-native-classnames";
 import Ionicons from "react-native-vector-icons/Ionicons";
@@ -14,14 +16,19 @@ import { useDispatch, useSelector } from "react-redux";
 import { Camera, useCameraDevice } from "react-native-vision-camera";
 import backArrowIcon from "../../assets/backarrow.png";
 import { INSPECTION_FLOW } from "../../utils/InspectionFlowConfig";
-import { setImages } from "../redux/slices/inspectionSlice";
+import { setImages, setInspectionData } from "../redux/slices/inspectionSlice";
 import SafeAreaWrapper from "../components/SafeAreaWrapper";
 import {
   CameraIcon,
   XMarkIcon,
   ChevronRightIcon,
 } from "react-native-heroicons/outline";
-import API_BASE_URL from "../../utils/config";
+import {
+  pickInspectionPhotos,
+  uploadInspectionPhoto,
+} from "../../utils/inspectionMedia";
+import SignedImage from "../components/SignedImage";
+import { useIsFocused } from "@react-navigation/native";
 
 export default function CaptureWithSilhouetteScreen({ navigation, route }) {
   const dispatch = useDispatch();
@@ -38,102 +45,124 @@ export default function CaptureWithSilhouetteScreen({ navigation, route }) {
   const device = useCameraDevice("back");
 
   const [hasPermission, setHasPermission] = useState(false);
-  console.log(hasPermission);
+  const focused = useIsFocused();
+  const [cameraReady, setCameraReady] = useState(false);
+  const [cameraError, setCameraError] = useState(null);
+  const [pendingPhoto, setPendingPhoto] = useState(null);
+  const busy = useRef(false);
   const [uploading, setUploading] = useState(false);
   const [damageModalVisible, setDamageModalVisible] = useState(false);
   const [lastUploadedKey, setLastUploadedKey] = useState(null);
 
   useEffect(() => {
     const requestPermissions = async () => {
-      const permission = await Camera.requestCameraPermission();
-      console.log("Camera permission status:", permission);
-      setHasPermission(permission === "authorized" || permission === "granted");
+      try {
+        const permission = await Camera.requestCameraPermission();
+        setHasPermission(
+          permission === "authorized" || permission === "granted",
+        );
+      } catch (error) {
+        setCameraError(error.message);
+      }
     };
-
     requestPermissions();
+    const listener = AppState.addEventListener("change", (state) => {
+      if (state === "active")
+        setHasPermission(
+          ["authorized", "granted"].includes(
+            Camera.getCameraPermissionStatus(),
+          ),
+        );
+    });
+    return () => listener.remove();
   }, []);
-
-  const uploadToS3 = async (fileUri) => {
-    try {
-      const fileType = "image/jpeg";
-      console.log(fileType);
-      // 1) Get presigned URL
-      const presignedResp = await fetch(
-        `${API_BASE_URL}/inspections/presigned`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ fileType }),
-        },
-      );
-      console.log(presignedResp, "RES");
-      if (!presignedResp.ok) throw new Error("Failed to get presigned URL");
-
-      const { url: presignedUrl, key } = await presignedResp.json();
-
-      // 2) Convert local file to blob
-      const imgResp = await fetch(fileUri);
-      const blob = await imgResp.blob();
-
-      // 3) Upload blob to S3
-      const uploadRes = await fetch(presignedUrl, {
-        method: "PUT",
-        body: blob,
-        headers: { "Content-Type": fileType },
-      });
-
-      if (!uploadRes.ok) throw new Error("Upload failed");
-
-      return key;
-    } catch (err) {
-      console.log("uploadToS3 error:", err);
-      throw err;
-    }
-  };
 
   const saveOriginalToRedux = (partKey, uploadedKey) => {
     const updated = {
       ...(inspection.images || {}),
       [partKey]: {
-        ...(inspection.images?.[partKey] || {}),
         original: uploadedKey,
+        damages: [],
       },
     };
 
     dispatch(setImages(updated));
+    if (partKey === "OdoImage")
+      dispatch(
+        setInspectionData({ field: "odometerImage", value: uploadedKey }),
+      );
   };
 
-  const capturePhoto = async () => {
+  const acquirePhoto = async (source) => {
+    if (busy.current) return;
+    busy.current = true;
+    setUploading(true);
     try {
-      if (!cameraRef.current) {
-        Alert.alert("Camera Error", "Camera not ready");
-        return;
+      let asset = pendingPhoto;
+      if (source === "camera") {
+        if (!cameraRef.current || !cameraReady)
+          throw new Error(
+            "Camera is not ready. Wait a moment or choose a photo from Gallery.",
+          );
+        const photo = await cameraRef.current.takePhoto({ flash: "off" });
+        const uri = photo.path.startsWith("file://")
+          ? photo.path
+          : `file://${photo.path}`;
+        asset = { uri }; // infer the actual encoding from the file extension
+      } else if (source === "gallery") {
+        [asset] = await pickInspectionPhotos("gallery");
+        if (!asset) return;
       }
-
-      setUploading(true);
-
-      const photo = await cameraRef.current.takePhoto({ flash: "off" });
-
-      const uri = `file://${photo.path}`;
-
-      const uploadedKey = await uploadToS3(uri);
-
+      if (!asset) return;
+      setPendingPhoto(asset);
+      const uploadedKey = await uploadInspectionPhoto(asset);
       saveOriginalToRedux(step.key, uploadedKey);
-
+      setPendingPhoto(null);
       setLastUploadedKey(uploadedKey);
       setDamageModalVisible(true);
     } catch (err) {
-      Alert.alert("Capture Failed", err.message);
+      Alert.alert("Photo Failed", err.message);
     } finally {
+      busy.current = false;
       setUploading(false);
     }
   };
+  const capturePhoto = () => acquirePhoto("camera");
+  const galleryButton = (
+    <TouchableOpacity
+      onPress={() => acquirePhoto("gallery")}
+      disabled={uploading}
+      style={tw`bg-green-700 py-3 px-5 rounded-xl mt-3`}
+    >
+      <Text style={tw`text-white text-center font-bold`}>
+        Upload from Gallery / Choose Photo
+      </Text>
+    </TouchableOpacity>
+  );
+  const retryButton = pendingPhoto && (
+    <TouchableOpacity
+      onPress={() => acquirePhoto("retry")}
+      disabled={uploading}
+      style={tw`bg-gray-700 py-3 px-5 rounded-xl mt-3`}
+    >
+      <Text style={tw`text-white text-center font-bold`}>
+        {uploading ? "Uploading..." : "Retry Photo Upload"}
+      </Text>
+    </TouchableOpacity>
+  );
 
   const goNextCapture = () => {
+    if (route.params?.returnToReview) {
+      navigation.navigate("ReviewInspection");
+      return;
+    }
     const nextIndex = stepIndex + 1;
 
     if (nextIndex >= INSPECTION_FLOW.length) {
-      Alert.alert("Inspection Completed", "All required images captured.");
+      Alert.alert(
+        "Inspection Completed",
+        "Photo steps reviewed. Missing required photos can be added from Review.",
+      );
       navigation.navigate("InspectionWizardStepSix");
       return;
     }
@@ -154,36 +183,33 @@ export default function CaptureWithSilhouetteScreen({ navigation, route }) {
       partKey: step.key,
       title: step.title,
       stepIndex,
+      returnToReview: route.params?.returnToReview,
     });
   };
 
-  if (!device) {
-    return (
-      <SafeAreaWrapper>
-        <View style={tw`flex-1 items-center justify-center bg-black`}>
-          <Text style={tw`text-white text-lg`}>Loading camera...</Text>
-        </View>
-      </SafeAreaWrapper>
-    );
-  }
-
-  if (!hasPermission) {
+  if (!device || !hasPermission || cameraError) {
     return (
       <SafeAreaWrapper>
         <View style={tw`flex-1 items-center justify-center bg-black px-6`}>
           <Text style={tw`text-white text-lg font-bold mb-3`}>
-            Camera Permission Required
+            {step.title} — Required
           </Text>
-          <Text style={tw`text-gray-400 text-center mb-5`}>
-            Please allow camera permission to capture inspection photos.
+          <Text style={tw`text-gray-300 text-center mb-4`}>
+            {cameraError ||
+              (!hasPermission
+                ? "Camera permission is required to capture photos."
+                : "No camera is available on this device.")}
           </Text>
           <TouchableOpacity
-            onPress={Camera.openSettings}
-            style={tw`bg-green-600 px-6 py-3 rounded-xl`}
+            onPress={() => Linking.openSettings()}
+            style={tw`p-3`}
           >
-            <Text style={tw`text-white text-center font-bold`}>
-              Open Settings
-            </Text>
+            <Text style={tw`text-white`}>Open Settings</Text>
+          </TouchableOpacity>
+          {galleryButton}
+          {retryButton}
+          <TouchableOpacity onPress={() => navigation.goBack()} style={tw`p-4`}>
+            <Text style={tw`text-white`}>Back</Text>
           </TouchableOpacity>
         </View>
       </SafeAreaWrapper>
@@ -229,8 +255,10 @@ export default function CaptureWithSilhouetteScreen({ navigation, route }) {
               ref={cameraRef}
               style={tw`flex-1`}
               device={device}
-              isActive={true}
+              isActive={focused && !damageModalVisible}
               photo={true}
+              onInitialized={() => setCameraReady(true)}
+              onError={(error) => setCameraError(error.message)}
             />
 
             {/* SILHOUETTE OVERLAY */}
@@ -274,6 +302,17 @@ export default function CaptureWithSilhouetteScreen({ navigation, route }) {
             </Text>
           </TouchableOpacity>
 
+          {galleryButton}
+          {retryButton}
+          <Text style={tw`text-white text-center mt-3`}>
+            Required photo — add it before submitting.
+          </Text>
+          {inspection.images?.[step.key]?.original && (
+            <SignedImage
+              s3Key={inspection.images[step.key].original}
+              style={tw`w-full h-20`}
+            />
+          )}
           {/* Skip Button */}
           <TouchableOpacity
             onPress={goNextCapture}
@@ -282,7 +321,7 @@ export default function CaptureWithSilhouetteScreen({ navigation, route }) {
           >
             <ChevronRightIcon size={18} color="#9ca3af" />
             <Text style={tw`text-white font-bold text-base ml-2`}>
-              Skip Step
+              Add Later
             </Text>
           </TouchableOpacity>
 

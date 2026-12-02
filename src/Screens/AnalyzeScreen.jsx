@@ -7,7 +7,7 @@ import {
   Alert,
   ScrollView,
 } from "react-native";
-import axios from "axios";
+import { inspectionAxios as axios } from "../../utils/inspectionNetwork";
 import tw from "tailwind-react-native-classnames";
 import { useDispatch, useSelector } from "react-redux";
 import { setAnalysisData } from "../redux/slices/inspectionSlice";

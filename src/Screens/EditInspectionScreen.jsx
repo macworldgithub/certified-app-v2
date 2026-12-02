@@ -188,7 +188,8 @@ import {
 } from "react-native";
 import { useSelector } from "react-redux";
 import tw from "tailwind-react-native-classnames";
-import axios from "axios";
+import API_BASE_URL from "../../utils/config";
+import { inspectionAxios as axios } from "../../utils/inspectionNetwork";
 
 export default function EditInspectionScreen({ route, navigation }) {
   const { vin } = route.params;
@@ -314,7 +315,7 @@ useEffect(() => {
   const fetchInspection = async () => {
     try {
       const res = await axios.get(
-        `https://apiv2.certifiedinspect.com.au/inspections/${vin}`,
+        `${API_BASE_URL}/inspections/${vin}`,
         { headers: { accept: "*/*" } }
       );
       const data = res.data;
@@ -463,7 +464,7 @@ useEffect(() => {
       };
 
       const res = await axios.put(
-        `https://apiv2.certifiedinspect.com.au/inspections/${vin}`,
+        `${API_BASE_URL}/inspections/${vin}`,
         payload,
         {
           headers: {

@@ -1,0 +1,377 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const ts = require("typescript");
+const React = require("react");
+const { create, act } = require("react-test-renderer");
+const { Provider } = require("react-redux");
+const { configureStore } = require("@reduxjs/toolkit");
+global.IS_REACT_ACT_ENVIRONMENT = true;
+
+function loadFile(relative, mocks) {
+  const filename = path.resolve(__dirname, "..", relative);
+  const source = ts.transpileModule(fs.readFileSync(filename, "utf8"), {
+    fileName: filename,
+    compilerOptions: {
+      jsx: ts.JsxEmit.React,
+      module: ts.ModuleKind.CommonJS,
+      esModuleInterop: true,
+      target: ts.ScriptTarget.ES2021,
+    },
+  }).outputText;
+  const module = { exports: {} };
+  new Function("require", "module", "exports", source)(
+    (id) => {
+      if (id in mocks) return mocks[id];
+      if (id.startsWith("../assets") || id.startsWith("../../assets")) return 1;
+      if (["react", "react-redux"].includes(id)) return require(id);
+      throw new Error(`Unmocked dependency ${id}`);
+    },
+    module,
+    module.exports,
+  );
+  return module.exports;
+}
+const native = Object.fromEntries(
+  [
+    "View",
+    "Text",
+    "TouchableOpacity",
+    "TextInput",
+    "ScrollView",
+    "KeyboardAvoidingView",
+    "Image",
+    "Modal",
+    "ActivityIndicator",
+    "SafeAreaView",
+  ].map((name) => [name, name]),
+);
+native.Platform = { OS: "ios" };
+native.Alert = { alert() {} };
+native.Linking = { openSettings() {} };
+native.AppState = { addEventListener: () => ({ remove() {} }) };
+const tw = () => ({});
+tw.style = () => ({});
+const action = ({ field, value }) => ({
+  type: "set",
+  payload: { field, value },
+});
+const setImages = (images) => ({ type: "images", payload: images });
+const common = {
+  "react-native": native,
+  "tailwind-react-native-classnames": tw,
+  "react-native-vector-icons/Ionicons": "Icon",
+  "../components/AppIcon": "Icon",
+  "../components/SafeAreaWrapper": ({ children }) =>
+    React.createElement("SafeArea", {}, children),
+  "../redux/slices/inspectionSlice": {
+    setInspectionData: action,
+    setImages,
+    resetInspection: () => ({ type: "reset" }),
+  },
+};
+function store(initial) {
+  return configureStore({
+    reducer: (
+      state = {
+        inspection: initial,
+        auth: { user: { email: "tech@example.com" } },
+      },
+      action,
+    ) => {
+      if (action.type === "images")
+        return {
+          ...state,
+          inspection: { ...state.inspection, images: action.payload },
+        };
+      if (action.type === "set")
+        return {
+          ...state,
+          inspection: {
+            ...state.inspection,
+            [action.payload.field]: action.payload.value,
+          },
+        };
+      return state;
+    },
+  });
+}
+const text = (renderer, value) =>
+  renderer.root
+    .findAllByType("Text")
+    .find((node) => node.props.children === value);
+
+test("front and rear dropdowns independently select and retain 24/23 inches", async () => {
+  const requirements = loadFile("utils/inspectionRequirements.js", {});
+  const Screen = loadFile("src/Screens/InspectionWizardStepThree.jsx", {
+    ...common,
+    "../../utils/inspectionRequirements": requirements,
+  }).default;
+  const state = store({ frontWheelDiameter: "", rearWheelDiameter: "" });
+  let renderer;
+  await act(async () => {
+    renderer = create(
+      React.createElement(
+        Provider,
+        { store: state },
+        React.createElement(Screen, { navigation: {} }),
+      ),
+    );
+  });
+  await act(async () =>
+    text(renderer, "Select diameter").parent.props.onPress(),
+  );
+  await act(async () => text(renderer, "24 Inch").parent.props.onPress());
+  assert.equal(state.getState().inspection.frontWheelDiameter, "24 Inch");
+  assert.equal(state.getState().inspection.rearWheelDiameter, "");
+  await act(async () =>
+    text(renderer, "Select diameter").parent.props.onPress(),
+  );
+  await act(async () => text(renderer, "23 Inch").parent.props.onPress());
+  assert.equal(state.getState().inspection.frontWheelDiameter, "24 Inch");
+  assert.equal(state.getState().inspection.rearWheelDiameter, "23 Inch");
+  assert.ok(text(renderer, "24 Inch"));
+  assert.ok(text(renderer, "23 Inch"));
+  await act(async () => renderer.unmount());
+});
+
+test("all 18 image steps upload from Gallery even without camera permission or hardware", async () => {
+  const flow = loadFile("utils/InspectionFlowConfig.js", {});
+  const Camera = Object.assign(() => null, {
+    requestCameraPermission: async () => "denied",
+    getCameraPermissionStatus: () => "denied",
+  });
+  let currentStep;
+  const Screen = loadFile("src/Screens/CaptureWithSilhouetteScreen.jsx", {
+    ...common,
+    "../../utils/InspectionFlowConfig": flow,
+    "react-native-vision-camera": { Camera, useCameraDevice: () => null },
+    "react-native-heroicons/outline": {
+      CameraIcon: "Icon",
+      XMarkIcon: "Icon",
+      ChevronRightIcon: "Icon",
+    },
+    "@react-navigation/native": { useIsFocused: () => true },
+    "../components/SignedImage": "SignedImage",
+    "../../utils/inspectionMedia": {
+      pickInspectionPhotos: async () => [
+        { uri: "file:///gallery.png", type: "image/png" },
+      ],
+      uploadInspectionPhoto: async () => `car/${currentStep}.png`,
+    },
+  }).default;
+  const state = store({ images: {} });
+  for (let index = 0; index < flow.INSPECTION_FLOW.length; index++) {
+    currentStep = flow.INSPECTION_FLOW[index].key;
+    let renderer;
+    await act(async () => {
+      renderer = create(
+        React.createElement(
+          Provider,
+          { store: state },
+          React.createElement(Screen, {
+            navigation: {},
+            route: { params: { stepIndex: index } },
+          }),
+        ),
+      );
+    });
+    const gallery = text(renderer, "Upload from Gallery / Choose Photo");
+    assert.ok(gallery, `${currentStep} has a Gallery button`);
+    await act(async () => gallery.parent.props.onPress());
+    assert.equal(
+      state.getState().inspection.images[currentStep].original,
+      `car/${currentStep}.png`,
+    );
+    await act(async () => renderer.unmount());
+  }
+  assert.equal(Object.keys(state.getState().inspection.images).length, 18);
+});
+
+test("review shows all uploaded thumbnails, maps rightImage, and blocks missing photos", async () => {
+  const flow = loadFile("utils/InspectionFlowConfig.js", {});
+  const requirements = loadFile("utils/inspectionRequirements.js", {});
+  const Screen = loadFile("src/Screens/ReviewInspection.jsx", {
+    ...common,
+    "../../utils/config": "https://api.example.com",
+    "../components/SignedImage": "SignedImage",
+    "../../utils/inspectionNetwork": {
+      inspectionFetch: async () => {
+        throw new Error("Unexpected submit");
+      },
+      newRequestId: () => "test-key",
+    },
+    "../../utils/InspectionFlowConfig": flow,
+    "../../utils/inspectionRequirements": requirements,
+    "../../utils/inspectionSubmission": { buildSubmissionPayload() {} },
+    "@react-native-async-storage/async-storage": {},
+  }).default;
+  const images = Object.fromEntries(
+    requirements.REQUIRED_IMAGE_KEYS.map((key) => [
+      key,
+      { original: `car/${key}.jpg` },
+    ]),
+  );
+  const state = store({ images, roadTest: "Yes" });
+  let renderer;
+  await act(async () => {
+    renderer = create(
+      React.createElement(
+        Provider,
+        { store: state },
+        React.createElement(Screen, { navigation: {} }),
+      ),
+    );
+  });
+  assert.equal(renderer.root.findAllByType("SignedImage").length, 18);
+  assert.ok(
+    renderer.root
+      .findAllByType("SignedImage")
+      .some((image) => image.props.s3Key === "car/rightImage.jpg"),
+  );
+  let button = text(renderer, "Submit For Approval").parent;
+  assert.equal(button.props.disabled, false);
+  // Conditional road-test editing no longer changes the number of hooks.
+  await act(async () =>
+    state.dispatch(action({ field: "roadTest", value: "No" })),
+  );
+  await act(async () =>
+    state.dispatch(setImages({ ...images, InfotainmentImage: null })),
+  );
+  assert.equal(renderer.root.findAllByType("SignedImage").length, 17);
+  button = text(renderer, "Add 1 required photo(s)").parent;
+  assert.equal(button.props.disabled, true);
+  assert.ok(text(renderer, "Add Photo — Camera or Gallery"));
+  await act(async () => renderer.unmount());
+});
+test("availability distinguishes disabled accounts, offline errors, and enabled inspections", async () => {
+  const { withInspectionAvailability } = loadFile(
+    "src/components/InspectionAvailability.jsx",
+    {
+      ...common,
+      "./SafeAreaWrapper": common["../components/SafeAreaWrapper"],
+      "@react-navigation/native": {
+        useFocusEffect: (callback) => React.useEffect(callback, [callback]),
+      },
+      "../../utils/inspectionNetwork": {
+        inspectionJson: async () => {
+          if (outcome instanceof Error) throw outcome;
+          return outcome;
+        },
+      },
+    },
+  );
+  const Guarded = withInspectionAvailability(() =>
+    React.createElement("EnabledInspection"),
+  );
+  let outcome, renderer;
+  for (const expected of [
+    [
+      { enabled: false, reason: "Disabled for this dealership" },
+      "Vehicle inspections are disabled",
+    ],
+    [new Error("Connection unavailable"), "Unable to check inspection access"],
+    [{ enabled: true }, null],
+  ]) {
+    outcome = expected[0];
+    await act(async () => {
+      renderer = create(React.createElement(Guarded, { navigation: {} }));
+    });
+    if (expected[1]) assert.ok(text(renderer, expected[1]));
+    else
+      assert.equal(renderer.root.findAllByType("EnabledInspection").length, 1);
+    await act(async () => renderer.unmount());
+  }
+});
+
+test("failed submission retains photos and retries with the same idempotency key; double tap sends once", async () => {
+  const flow = loadFile("utils/InspectionFlowConfig.js", {});
+  const requirements = loadFile("utils/inspectionRequirements.js", {});
+  const submission = loadFile("utils/inspectionSubmission.js", {
+    "./inspectionRequirements": requirements,
+  });
+  const saved = new Map([
+    ["userData", JSON.stringify({ email: "tech@example.com" })],
+  ]);
+  const storage = {
+    getItem: async (key) => saved.get(key),
+    setItem: async (key, value) => saved.set(key, value),
+    removeItem: async (key) => saved.delete(key),
+  };
+  const calls = [];
+  let fail = true,
+    resetCount = 0;
+  const Screen = loadFile("src/Screens/ReviewInspection.jsx", {
+    ...common,
+    "../../utils/config": "https://api.example.com",
+    "../components/SignedImage": "SignedImage",
+    "../../utils/inspectionNetwork": {
+      inspectionFetch: async (url, options) => {
+        calls.push({ url, options });
+        if (fail) throw new Error("Test network unavailable");
+        return { json: async () => ({ _id: "saved" }) };
+      },
+      newRequestId: () => `key-${calls.length}`,
+    },
+    "../../utils/InspectionFlowConfig": flow,
+    "../../utils/inspectionRequirements": requirements,
+    "../../utils/inspectionSubmission": submission,
+    "@react-native-async-storage/async-storage": storage,
+  }).default;
+  const images = Object.fromEntries(
+    requirements.REQUIRED_IMAGE_KEYS.map((key) => [
+      key,
+      { original: `car/${key}.jpg` },
+    ]),
+  );
+  const state = store({
+    images,
+    vin: "TEST",
+    make: "Test",
+    model: "Model",
+    year: "2026",
+    registrationPlate: "TEST",
+  });
+  let renderer;
+  await act(async () => {
+    renderer = create(
+      React.createElement(
+        Provider,
+        { store: state },
+        React.createElement(Screen, {
+          navigation: { reset: () => resetCount++ },
+        }),
+      ),
+    );
+  });
+  const button = text(renderer, "Submit For Approval").parent;
+  const previousError = console.error;
+  try {
+    console.error = () => {};
+    await act(async () => {
+      await Promise.all([button.props.onPress(), button.props.onPress()]);
+    });
+  } finally {
+    console.error = previousError;
+  }
+  assert.equal(calls.length, 1);
+  assert.equal(resetCount, 0);
+  assert.equal(Object.keys(state.getState().inspection.images).length, 18);
+  fail = false;
+  await act(async () => {
+    await text(renderer, "Submit For Approval").parent.props.onPress();
+  });
+  assert.equal(calls.length, 2);
+  assert.equal(resetCount, 1);
+  assert.equal(
+    calls[0].options.headers["X-Idempotency-Key"],
+    calls[1].options.headers["X-Idempotency-Key"],
+  );
+  assert.equal(
+    [...saved.keys()].filter((key) => key.startsWith("inspection-submission:"))
+      .length,
+    0,
+  );
+  await act(async () => renderer.unmount());
+});

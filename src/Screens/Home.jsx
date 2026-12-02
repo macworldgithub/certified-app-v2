@@ -1,3 +1,4 @@
+import { inspectionFetch } from "../../utils/inspectionNetwork";
 // import React from "react";
 // import {
 //   View,
@@ -242,7 +243,7 @@ export default function Home() {
       const url = `${API_BASE_URL}/inspections?email=${encodeURIComponent(
         targetEmail,
       )}&sortBy=createdAt&sortOrder=desc&page=1&limit=5`;
-      const res = await fetch(url, { headers: { accept: "application/json" } });
+      const res = await inspectionFetch(url, { headers: { accept: "application/json" } });
       const json = await res.json();
       const items = json.items || [];
       setTotalInspections(json.total || 0);

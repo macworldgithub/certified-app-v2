@@ -1,3 +1,4 @@
+import { inspectionFetch } from "../../utils/inspectionNetwork";
 import React, { useState, useCallback, useEffect } from "react";
 import {
   View,
@@ -64,7 +65,7 @@ export default function VehicleReport() {
         url += `&q=${encodeURIComponent(search)}`;
       }
 
-      const res = await fetch(url, { headers: { accept: "application/json" } });
+      const res = await inspectionFetch(url, { headers: { accept: "application/json" } });
       const json = await res.json();
       const items = json.items || [];
 

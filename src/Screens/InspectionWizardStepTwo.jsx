@@ -9,16 +9,17 @@ import {
   KeyboardAvoidingView,
   Image,
   ActivityIndicator,
+  Alert,
 } from "react-native";
 import tw from "tailwind-react-native-classnames";
 import Ionicons from "react-native-vector-icons/Ionicons";
-import * as ImagePicker from "react-native-image-picker";
 import { useDispatch, useSelector } from "react-redux";
 import { setInspectionData } from "../redux/slices/inspectionSlice";
 import AppIcon from "../components/AppIcon";
 import SafeAreaWrapper from "../components/SafeAreaWrapper";
 import { signUrl } from "../../utils/inspectionFunctions";
-import API_BASE_URL from "../../utils/config";
+import { pickInspectionPhotos, uploadInspectionPhoto } from "../../utils/inspectionMedia";
+import { setImages } from "../redux/slices/inspectionSlice";
 
 const fuelOptions = ["Petrol", "Diesel", "Hybrid", "Electric", "other"];
 const driveTrainOptions = ["FWD", "RWD", "AWD", "4WD"];
@@ -27,6 +28,7 @@ const bodyTypeOptions = ["Sedan", "SUV", "Hatchback", "Truck", "Van"];
 
 export default function InspectionWizardStepTwo({ navigation }) {
   const dispatch = useDispatch();
+  const images = useSelector((state) => state.inspection.images);
   const {
     odometer,
     odometerImage,
@@ -56,61 +58,18 @@ export default function InspectionWizardStepTwo({ navigation }) {
   };
 
   const handleBack = () => navigation.goBack();
-  const handleCaptureOdometer = async () => {
+  const handleCaptureOdometer = async (source = "camera") => {
+    if (uploading) return;
     try {
-      setUploading(true); // ← Start loading
-
-      const result = await ImagePicker.launchCamera({
-        mediaType: "photo",
-        quality: 0.8,
-        includeBase64: false,
-      });
-
-      if (result.didCancel) {
-        setUploading(false);
-        return;
-      }
-
-      const uri = result?.assets?.[0]?.uri;
-      if (!uri) {
-        setUploading(false);
-        return;
-      }
-
-      // Presigned URL
-      const presigned = await fetch(`${API_BASE_URL}/inspections/presigned`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ fileType: "image/jpeg" }),
-      });
-
-      if (!presigned.ok) throw new Error("Presigned URL failed");
-
-      const { url, key } = await presigned.json();
-
-      // Upload to S3
-      const imgResp = await fetch(uri);
-      const imgBlob = await imgResp.blob();
-
-      const upload = await fetch(url, {
-        method: "PUT",
-        headers: { "Content-Type": "image/jpeg" },
-        body: imgBlob,
-      });
-
-      if (!upload.ok) throw new Error("Upload failed");
-
-      // Save key
+      setUploading(true);
+      const [asset] = await pickInspectionPhotos(source);
+      if (!asset) return;
+      const key = await uploadInspectionPhoto(asset);
       dispatch(setInspectionData({ field: "odometerImage", value: key }));
-
-      // Optional: Show success
-      // Alert.alert("Success", "Odometer image uploaded!");
+      dispatch(setImages({ ...images, OdoImage: { original: key, damages: [] } }));
     } catch (err) {
-      console.log("Upload error:", err);
-      Alert.alert("Upload Failed", err.message || "Try again.");
-    } finally {
-      setUploading(false); // ← Stop loading
-    }
+      Alert.alert("Upload Failed", err.message);
+    } finally { setUploading(false); }
   };
   useEffect(() => {
     const loadSignedUrl = async () => {
@@ -198,7 +157,7 @@ export default function InspectionWizardStepTwo({ navigation }) {
                 />
               )}
               <TouchableOpacity
-                onPress={handleCaptureOdometer}
+                onPress={() => handleCaptureOdometer("camera")}
                 disabled={uploading}
                 style={tw`border border-green-700 py-3 rounded-xl flex-row justify-center items-center mb-4`}
               >
@@ -216,6 +175,10 @@ export default function InspectionWizardStepTwo({ navigation }) {
                 )}
               </TouchableOpacity>
 
+              <TouchableOpacity onPress={() => handleCaptureOdometer("gallery")} disabled={uploading} style={tw`py-3 mb-3`}>
+                <Text style={tw`text-green-800 text-center font-semibold`}>Upload from Gallery / Choose Photo</Text>
+              </TouchableOpacity>
+              <Text style={tw`text-gray-500 mb-3`}>Required photo</Text>
               {/* 🔢 Odometer Reading (After Image) */}
               <Text style={tw`text-gray-500 mb-1`}>Odometer Reading (KMS)</Text>
               <TextInput

@@ -1,3 +1,4 @@
+import { inspectionFetch } from "../../utils/inspectionNetwork";
 import React, { useEffect, useState } from "react";
 import {
   View,
@@ -23,7 +24,7 @@ export default function ViewInspection() {
   useEffect(() => {
     const fetchInspection = async () => {
       try {
-        const res = await fetch(`${API_BASE_URL}/inspections/${id}`);
+        const res = await inspectionFetch(`${API_BASE_URL}/inspections/${id}`);
         const json = await res.json();
         setInspection(json);
       } catch (err) {

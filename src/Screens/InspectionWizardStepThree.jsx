@@ -16,16 +16,7 @@ import AppIcon from "../components/AppIcon";
 import SafeAreaWrapper from "../components/SafeAreaWrapper";
 import { Image } from "react-native";
 
-const wheelOptions = [
-  "13 Inch",
-  "14 Inch",
-  "15 Inch",
-  "16 Inch",
-  "17 Inch",
-  "18 Inch",
-  "19 Inch",
-  "20 Inch",
-];
+import { WHEEL_DIAMETER_OPTIONS as wheelOptions } from "../../utils/inspectionRequirements";
 
 export default function InspectionWizardStepThree({ navigation }) {
   const dispatch = useDispatch();
@@ -162,7 +153,7 @@ export default function InspectionWizardStepThree({ navigation }) {
                 onPress={() => setShowFrontDropdown(!showFrontDropdown)}
               >
                 <Text style={tw`text-gray-700`}>
-                  {frontWheelDiameter || "14 Inch"}
+                  {frontWheelDiameter || "Select diameter"}
                 </Text>
                 <Ionicons
                   name={showFrontDropdown ? "chevron-up" : "chevron-down"}
@@ -198,7 +189,7 @@ export default function InspectionWizardStepThree({ navigation }) {
                 onPress={() => setShowRearDropdown(!showRearDropdown)}
               >
                 <Text style={tw`text-gray-700`}>
-                  {rearWheelDiameter || "14 Inch"}
+                  {rearWheelDiameter || "Select diameter"}
                 </Text>
                 <Ionicons
                   name={showRearDropdown ? "chevron-up" : "chevron-down"}
