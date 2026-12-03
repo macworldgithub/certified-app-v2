@@ -10,7 +10,7 @@ import {
 import { inspectionAxios as axios } from "../../utils/inspectionNetwork";
 import tw from "tailwind-react-native-classnames";
 import { useDispatch, useSelector } from "react-redux";
-import { setAnalysisData } from "../redux/slices/inspectionSlice";
+import { setInspectionData } from "../redux/slices/inspectionSlice";
 import API_BASE_URL from "../../utils/config";
 
 export default function AnalyzeScreen() {
@@ -25,15 +25,16 @@ export default function AnalyzeScreen() {
       const resp = await axios.post(
         `${API_BASE_URL}/inspections/${vinNumber}/analyze`,
         {}, // empty body
+        { timeout: 150000 },
       );
 
-      dispatch(setAnalysisData(resp.data)); // response ko redux mein save
+      dispatch(setInspectionData({ field: "analysis", value: resp.data })); // response ko redux mein save
       Alert.alert("✅ Success", "Inspection analyzed successfully!");
     } catch (err) {
-      if (err.response?.status === 404) {
+      if (err.status === 404) {
         Alert.alert("❌ Error", "Inspection not found");
       } else {
-        Alert.alert("❌ Error", "Failed to analyze inspection");
+        Alert.alert("Analysis Failed", err.message || "Failed to analyze inspection");
       }
     }
   };

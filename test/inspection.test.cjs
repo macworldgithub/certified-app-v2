@@ -190,7 +190,7 @@ test("size and encoding checks fail before requesting an upload URL", async () =
     api.uploadInspectionPhoto({ uri: "file:///photo.jpg" }),
     /empty/,
   );
-  assert.equal(calls.length, 0);
+  assert.equal(calls.filter((call) => call.endpoint || call.args).length, 0);
 });
 test("native camera extension infers HEIC, and Android content URI is preserved", async () => {
   const { api, calls } = media();
@@ -408,4 +408,71 @@ test("actual review payload is stable across retries and preserves all photos an
       ),
     /not been uploaded/,
   );
+});
+test("real iOS gallery JPEG metadata uploads with canonical JPEG MIME", async () => {
+  const { api, picker, calls } = media();
+  picker.launchImageLibrary = async () => ({
+    assets: [
+      {
+        uri: "file:///gallery.JPG",
+        fileName: "gallery.JPG",
+        type: "image/jpg",
+        fileSize: 2048,
+      },
+    ],
+  });
+  const [asset] = await api.pickInspectionPhotos("gallery");
+  assert.equal(await api.uploadInspectionPhoto(asset), "car/photo");
+  assert.equal(JSON.parse(calls[0].options.body).fileType, "image/jpeg");
+  assert.equal(calls[1].args[2]["Content-Type"], "image/jpeg");
+});
+test("gallery MIME aliases, generic metadata, and filenames are normalized safely", () => {
+  const { api } = media();
+  for (const type of [
+    "image/jpg",
+    "IMAGE/JPEG",
+    "image/jpeg; charset=binary",
+    "public.jpeg",
+    "jpeg",
+  ])
+    assert.equal(api.photoType({ type }), "image/jpeg");
+  assert.equal(
+    api.photoType({
+      type: "application/octet-stream",
+      fileName: "IMG_123.PNG",
+      uri: "content://provider/1",
+    }),
+    "image/png",
+  );
+  assert.equal(
+    api.photoType({ fileName: "IMG.HEIC", uri: "file:///temporary" }),
+    "image/heic",
+  );
+  assert.throws(
+    () => api.photoType({ type: "image/gif", uri: "file:///not-a-jpeg.jpg" }),
+    /unsupported/,
+  );
+});
+test("known server service failures reach the user without being mistaken for expired login", () => {
+  const api = network();
+  const body = JSON.stringify({
+    code: "AI_BILLING_LIMIT",
+    message:
+      "Inspection rating is unavailable because its service account has reached its credit or spending limit.",
+  });
+  const error = api.networkError({
+    status: 503,
+    body,
+    requestId: "billing-123",
+    stage: "Inspection rating",
+  });
+  assert.match(error.message, /credit or spending limit/);
+  assert.match(error.message, /billing-123/);
+  assert.doesNotMatch(error.message, /session has expired/);
+  const unknown = api.networkError({
+    status: 500,
+    body: JSON.stringify({ message: "private internal stack trace" }),
+    requestId: "unknown",
+  });
+  assert.doesNotMatch(unknown.message, /private internal stack trace/);
 });

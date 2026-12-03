@@ -563,6 +563,8 @@ export default function InspectionList() {
 
       const response = await inspectionFetch(url, {
         method: "POST",
+        timeout: 150000,
+        stage: "Inspection rating",
         headers: {
           accept: "application/json",
           "Content-Type": "application/json",
@@ -594,7 +596,7 @@ export default function InspectionList() {
       }
     } catch (error) {
       console.error("Error analyzing inspection:", error);
-      alert("Error analyzing inspection. Please try again.");
+      alert(error.message || "Error analyzing inspection. Please try again.");
     } finally {
       setLoading(false);
     }

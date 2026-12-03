@@ -135,6 +135,7 @@ const analyzeInspection = async (key) => {
       method: "POST",
       body: JSON.stringify({ key }),
       timeout: 150000,
+      stage: "Photo analysis",
     });
   } catch (err) {
     Alert.alert("Analysis Failed", err.message);

@@ -16,7 +16,7 @@ import {
 import { useNavigation, useFocusEffect } from "@react-navigation/native";
 import tw from "tailwind-react-native-classnames";
 import debounce from "lodash.debounce";
-import axios from "axios";
+import { inspectionAxios as axios } from "../../utils/inspectionNetwork";
 import RNFS from "react-native-fs";
 import FileViewer from "react-native-file-viewer";
 import SafeAreaWrapper from "../components/SafeAreaWrapper";
@@ -307,6 +307,7 @@ export default function VehicleReport() {
       const url = `${API_BASE_URL}/inspections/${id}/predict-price`;
       const response = await axios.get(url, {
         headers: { Accept: "application/json" },
+        timeout: 150000,
       });
 
       if (response.data && response.data.prediction) {
@@ -330,7 +331,7 @@ export default function VehicleReport() {
       console.error("Error predicting market value:", error.message);
       Alert.alert(
         "❌ Error",
-        "Failed to predict market value. Please try again.",
+        error.message || "Failed to predict market value. Please try again.",
       );
     } finally {
       setPredictingId(null);
@@ -346,6 +347,7 @@ export default function VehicleReport() {
       const url = `${API_BASE_URL}/inspections/${id}/adjusted-price`;
       const response = await axios.get(url, {
         headers: { Accept: "application/json" },
+        timeout: 150000,
       });
 
       if (response.data && response.data.AdjustedPrice) {
@@ -369,7 +371,7 @@ export default function VehicleReport() {
       console.error("Error fetching adjusted price:", error.message);
       Alert.alert(
         "❌ Error",
-        "Failed to fetch adjusted price. Please try again.",
+        error.message || "Failed to fetch adjusted price. Please try again.",
       );
     } finally {
       setAdjustingId(null);

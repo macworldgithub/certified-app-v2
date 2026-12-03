@@ -375,3 +375,155 @@ test("failed submission retains photos and retries with the same idempotency key
   );
   await act(async () => renderer.unmount());
 });
+test("Market Value uses authenticated transport, a long timeout and the service error reference", async () => {
+  const alerts = [],
+    requests = [];
+  const row = {
+    _id: "inspection-1",
+    vin: "TESTVIN12345678901",
+    make: "Test",
+    year: "2026",
+    overallRating: 8,
+  };
+  const Screen = loadFile("src/Screens/VehicleReport.jsx", {
+    ...common,
+    "react-native": {
+      ...native,
+      StyleSheet: { create: (value) => value },
+      Alert: { alert: (...args) => alerts.push(args) },
+    },
+    "@react-navigation/native": {
+      useNavigation: () => ({}),
+      useFocusEffect() {},
+    },
+    "lodash.debounce": (callback) => callback,
+    "react-native-fs": {},
+    "react-native-file-viewer": {},
+    buffer: { Buffer },
+    "@react-native-async-storage/async-storage": {
+      getItem: async () => null,
+      setItem: async () => {},
+    },
+    "../../utils/config": "https://api.example.com",
+    "../../utils/inspectionNetwork": {
+      inspectionFetch: async () => ({
+        json: async () => ({ items: [row], pages: 1 }),
+      }),
+      inspectionAxios: {
+        get: async (url, options) => {
+          requests.push({ url, options });
+          throw new Error(
+            "Market valuation is currently unavailable. Reference: pricing-123",
+          );
+        },
+      },
+    },
+  }).default;
+  let renderer;
+  const previousLog = console.log,
+    previousError = console.error;
+  try {
+    console.log = () => {};
+    console.error = () => {};
+    await act(async () => {
+      renderer = create(React.createElement(Screen));
+    });
+    await act(async () => {
+      await text(renderer, "Market Value").parent.props.onPress();
+    });
+    assert.equal(
+      requests[0].url,
+      "https://api.example.com/inspections/inspection-1/predict-price",
+    );
+    assert.equal(requests[0].options.timeout, 150000);
+    assert.match(alerts.at(-1)[1], /pricing-123/);
+    assert.ok(text(renderer, "Market Value")); // busy state reset after failure
+    await act(async () => renderer.unmount());
+  } finally {
+    console.log = previousLog;
+    console.error = previousError;
+  }
+});
+
+test("inspection rating preserves the card and displays the actual AI failure reference", async () => {
+  const alerts = [],
+    requests = [];
+  const row = {
+    _id: "inspection-1",
+    vin: "TESTVIN12345678901",
+    make: "Test",
+    year: "2026",
+    overallRating: 8,
+  };
+  const Screen = loadFile("src/Screens/InspectionList.tsx", {
+    ...common,
+    "react-native": {
+      ...native,
+      StyleSheet: { create: (value) => value },
+      FlatList: ({ data, renderItem }) =>
+        React.createElement(
+          "List",
+          {},
+          data.map((item) =>
+            React.createElement(
+              React.Fragment,
+              { key: item._id },
+              renderItem({ item }),
+            ),
+          ),
+        ),
+    },
+    "@react-navigation/native": {
+      useNavigation: () => ({}),
+      useFocusEffect() {},
+    },
+    "lodash.debounce": (callback) => callback,
+    "../components/CarCard": "CarCard",
+    "../../utils/config": "https://api.example.com",
+    "../../utils/inspectionNetwork": {
+      inspectionFetch: async (url, options) => {
+        requests.push({ url, options });
+        if (options?.method === "POST")
+          throw new Error(
+            "Inspection rating has reached its credit or spending limit. Reference: rating-123",
+          );
+        return { json: async () => ({ items: [row], pages: 1 }) };
+      },
+    },
+  }).default;
+  const state = store({});
+  let renderer;
+  const previousAlert = global.alert,
+    previousLog = console.log,
+    previousError = console.error;
+  try {
+    global.alert = (message) => alerts.push(message);
+    console.log = () => {};
+    console.error = () => {};
+    await act(async () => {
+      renderer = create(
+        React.createElement(
+          Provider,
+          { store: state },
+          React.createElement(Screen),
+        ),
+      );
+    });
+    await act(async () => {
+      await renderer.root
+        .findByType("CarCard")
+        .props.onRating(row._id, row.vin);
+    });
+    const request = requests.find(
+      (request) => request.options?.method === "POST",
+    );
+    assert.equal(request.options.timeout, 150000);
+    assert.match(alerts.at(-1), /rating-123/);
+    assert.equal(renderer.root.findByType("CarCard").props.rating, 8);
+    await act(async () => renderer.unmount());
+  } finally {
+    global.alert = previousAlert;
+    console.log = previousLog;
+    console.error = previousError;
+  }
+});

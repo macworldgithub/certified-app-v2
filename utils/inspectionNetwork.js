@@ -32,29 +32,41 @@ export function networkError({
   stage = "Request",
   cause,
 }) {
-  let detail = "";
+  let detail = "",
+    serviceError = false;
   try {
     const data = JSON.parse(body);
     detail = [].concat(data.message || []).join("; ");
+    serviceError = [
+      "AI_BILLING_LIMIT",
+      "INTEGRATION_NOT_CONFIGURED",
+      "INTEGRATION_RESPONSE_INVALID",
+      "INTEGRATION_TIMEOUT",
+      "INTEGRATION_AUTH_FAILED",
+      "INTEGRATION_RATE_LIMIT",
+      "INTEGRATION_UNAVAILABLE",
+    ].includes(data.code);
   } catch {}
   const message =
-    status === 401
-      ? "Your session has expired. Please sign in again."
-      : status === 403
-        ? stage === "Photo upload"
-          ? "Photo storage refused this upload. Please choose the photo again. If it persists, contact support."
-          : "Inspections or photo access is unavailable for this account. Contact your manager."
-        : status === 413
-          ? "This photo is too large. Choose a smaller photo."
-          : status === 415
-            ? "This photo format is unsupported. Choose a JPEG or PNG photo."
-            : status === 429
-              ? "Too many requests. Wait a moment and try again."
-              : status >= 500
-                ? `${stage} could not be completed by the server. Please try again.`
-                : status
-                  ? `${stage} failed (${status}). ${detail || "Please try again."}`
-                  : `${stage} could not reach the server${cause?.name === "AbortError" ? " before the timeout" : ""}. Check your connection and try again. Your inspection has been kept.`;
+    serviceError && detail
+      ? detail
+      : status === 401
+        ? "Your session has expired. Please sign in again."
+        : status === 403
+          ? stage === "Photo upload"
+            ? "Photo storage refused this upload. Please choose the photo again. If it persists, contact support."
+            : "Inspections or photo access is unavailable for this account. Contact your manager."
+          : status === 413
+            ? "This photo is too large. Choose a smaller photo."
+            : status === 415
+              ? "This photo format is unsupported. Choose a JPEG or PNG photo."
+              : status === 429
+                ? "Too many requests. Wait a moment and try again."
+                : status >= 500
+                  ? `${stage} could not be completed by the server. Please try again.`
+                  : status
+                    ? `${stage} failed (${status}). ${detail || "Please try again."}`
+                    : `${stage} could not reach the server${cause?.name === "AbortError" ? " before the timeout" : ""}. Check your connection and try again. Your inspection has been kept.`;
   return Object.assign(new Error(`${message} Reference: ${requestId}`), {
     status,
     body,
@@ -66,7 +78,7 @@ export function networkError({
 // Returns an unread Response, allowing existing JSON and binary callers to share diagnostics.
 export async function inspectionFetch(url, options = {}) {
   const requestId = newRequestId();
-  const { timeout = 60000, ...init } = options;
+  const { timeout = 60000, stage = "Inspection request", ...init } = options;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeout);
   let status = 0,
@@ -92,7 +104,7 @@ export async function inspectionFetch(url, options = {}) {
         status,
         body,
         requestId: responseId,
-        stage: "Inspection request",
+        stage,
       });
     }
     return response;
@@ -110,7 +122,7 @@ export async function inspectionFetch(url, options = {}) {
       status,
       body,
       requestId: responseId,
-      stage: "Inspection request",
+      stage,
       cause,
     });
   } finally {
