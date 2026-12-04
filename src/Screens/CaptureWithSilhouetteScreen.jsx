@@ -16,7 +16,6 @@ import { useDispatch, useSelector } from "react-redux";
 import { Camera, useCameraDevice } from "react-native-vision-camera";
 import backArrowIcon from "../../assets/backarrow.png";
 import { INSPECTION_FLOW } from "../../utils/InspectionFlowConfig";
-import { REQUIRED_IMAGE_KEYS } from "../../utils/inspectionRequirements";
 import { setImages, setInspectionData } from "../redux/slices/inspectionSlice";
 import SafeAreaWrapper from "../components/SafeAreaWrapper";
 import {
@@ -37,7 +36,6 @@ export default function CaptureWithSilhouetteScreen({ navigation, route }) {
 
   const stepIndex = route?.params?.stepIndex ?? 0;
   const step = INSPECTION_FLOW[stepIndex];
-  const isRequired = REQUIRED_IMAGE_KEYS.includes(step.key);
   const isCompliancePlate = step.key === "compliancePlateImage";
   const isOdometer = step.key === "OdoImage";
 
@@ -163,7 +161,7 @@ export default function CaptureWithSilhouetteScreen({ navigation, route }) {
     if (nextIndex >= INSPECTION_FLOW.length) {
       Alert.alert(
         "Inspection Completed",
-        "Photo steps reviewed. Missing required photos can be added from Review.",
+        "Photo steps reviewed. Optional photos can be added from Review.",
       );
       navigation.navigate("InspectionWizardStepSix");
       return;
@@ -194,7 +192,7 @@ export default function CaptureWithSilhouetteScreen({ navigation, route }) {
       <SafeAreaWrapper>
         <View style={tw`flex-1 items-center justify-center bg-black px-6`}>
           <Text style={tw`text-white text-lg font-bold mb-3`}>
-            {step.title} — {isRequired ? "Required" : "Optional"}
+            {step.title} — Optional
           </Text>
           <Text style={tw`text-gray-300 text-center mb-4`}>
             {cameraError ||
@@ -307,7 +305,7 @@ export default function CaptureWithSilhouetteScreen({ navigation, route }) {
           {galleryButton}
           {retryButton}
           <Text style={tw`text-white text-center mt-3`}>
-            {isRequired ? "Required photo — add it before submitting." : "Optional photo — you can skip this step."}
+            Optional photo — you can skip this step.
           </Text>
           {inspection.images?.[step.key]?.original && (
             <SignedImage

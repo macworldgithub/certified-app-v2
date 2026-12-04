@@ -178,7 +178,7 @@ export default function InspectionWizardStepTwo({ navigation }) {
               <TouchableOpacity onPress={() => handleCaptureOdometer("gallery")} disabled={uploading} style={tw`py-3 mb-3`}>
                 <Text style={tw`text-green-800 text-center font-semibold`}>Upload from Gallery / Choose Photo</Text>
               </TouchableOpacity>
-              <Text style={tw`text-gray-500 mb-3`}>Required photo</Text>
+              <Text style={tw`text-gray-500 mb-3`}>Optional photo</Text>
               {/* 🔢 Odometer Reading (After Image) */}
               <Text style={tw`text-gray-500 mb-1`}>Odometer Reading (KMS)</Text>
               <TextInput

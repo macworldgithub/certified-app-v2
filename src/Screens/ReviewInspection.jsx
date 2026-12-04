@@ -30,7 +30,6 @@ import {
   inspectionPhotoIssues,
   inspectionImages,
   isUploadedImage,
-  missingInspectionImages,
 } from "../../utils/inspectionRequirements";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { buildSubmissionPayload } from "../../utils/inspectionSubmission";
@@ -44,7 +43,6 @@ export default function ReviewInspection({ navigation }) {
   const [submitting, setSubmitting] = useState(false);
   const submitLock = useRef(false);
   const [tempValues, setTempValues] = useState({});
-  const missingImages = missingInspectionImages(inspection);
   const photoIssues = inspectionPhotoIssues(inspection);
   const {
     _id,
@@ -299,22 +297,22 @@ export default function ReviewInspection({ navigation }) {
           style={tw`px-3 py-2 bg-white border-b border-gray-200 flex-row justify-between items-center`}
         >
           <Text style={tw`text-gray-800 font-semibold text-sm`}>
-            {label} (Required)
+            {label} (Optional)
           </Text>
 
           <View
             style={tw.style(
               "px-2 py-1 rounded-full",
-              s3Key ? "bg-green-100" : "bg-red-100",
+              s3Key ? "bg-green-100" : "bg-gray-100",
             )}
           >
             <Text
               style={tw.style(
                 "text-xs font-semibold",
-                s3Key ? "text-green-700" : "text-red-700",
+                s3Key ? "text-green-700" : "text-gray-600",
               )}
             >
-              {s3Key ? "Uploaded" : "Missing"}
+              {s3Key ? "Uploaded" : "Not added"}
             </Text>
           </View>
         </View>
@@ -343,6 +341,24 @@ export default function ReviewInspection({ navigation }) {
             {s3Key ? "Replace Photo" : "Add Photo — Camera or Gallery"}
           </Text>
         </TouchableOpacity>
+        {imageObj != null && (
+          <TouchableOpacity
+            accessibilityLabel={`Remove ${label}`}
+            onPress={() => {
+              const key = INSPECTION_FLOW[stepIndex].key;
+              const updated = { ...inspection.images, [key]: null };
+              if (key === "compliancePlateImage") updated.VINPlate = null;
+              if (key === "OdoImage")
+                dispatch(
+                  setInspectionData({ field: "odometerImage", value: null }),
+                );
+              dispatch(setImages(updated));
+            }}
+            style={tw`p-3`}
+          >
+            <Text style={tw`text-red-700 text-center`}>Remove photo</Text>
+          </TouchableOpacity>
+        )}
       </View>
     );
   };
@@ -392,7 +408,7 @@ export default function ReviewInspection({ navigation }) {
                 {PHOTO_REQUIREMENTS_TEXT}
               </Text>
               <Text style={tw`text-gray-700`}>
-                Required photos uploaded: {uploadedCount} /{" "}
+                Optional vehicle photos uploaded: {uploadedCount} /{" "}
                 {IMAGE_FIELDS.length}
               </Text>
               {photoIssues.map((issue, index) => (
@@ -681,7 +697,7 @@ export default function ReviewInspection({ navigation }) {
             <>
               <View style={tw`mb-3`}>
                 <Text style={tw`text-gray-700 font-semibold`}>
-                  Required vehicle photos: {uploadedCount} /{" "}
+                  Optional vehicle photos: {uploadedCount} /{" "}
                   {IMAGE_FIELDS.length} uploaded
                 </Text>
               </View>
@@ -702,8 +718,7 @@ export default function ReviewInspection({ navigation }) {
             "Extra Vehicle Photos (Optional)",
             <>
               <Text style={tw`text-gray-600 mb-3`}>
-                Extra engine, number plate and interior photos are optional. The
-                18 required photo fields above are separate.
+                Extra engine, number plate and interior photos are optional.
               </Text>
               {OPTIONAL_IMAGE_KEYS.filter((key) => images[key] != null).map(
                 (key) =>
@@ -739,13 +754,11 @@ export default function ReviewInspection({ navigation }) {
             <Text style={tw`text-white text-lg font-semibold`}>
               {submitting
                 ? "Submitting..."
-                : missingImages.length
-                  ? `Add ${missingImages.length} required photo(s)`
-                  : photoIssues.length
-                    ? "Fix attached photos before submitting"
-                    : inspection._id
-                      ? "Save Changes"
-                      : "Submit For Approval"}
+                : photoIssues.length
+                  ? "Fix attached photos before submitting"
+                  : inspection._id
+                    ? "Save Changes"
+                    : "Submit For Approval"}
             </Text>
           </TouchableOpacity>
         </View>

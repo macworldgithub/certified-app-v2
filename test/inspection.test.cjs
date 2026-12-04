@@ -40,25 +40,25 @@ test("wheel choices cover 13–24 and both front/rear selections survive payload
     }
   }
 });
-test("review requires all 18 uploaded photos, uses rightImage, and accepts string keys", () => {
+test("vehicle photos may be skipped, while attached photos must be uploaded", () => {
   const images = Object.fromEntries(
-    requirements.REQUIRED_IMAGE_KEYS.map((key) => [
+    requirements.VEHICLE_IMAGE_KEYS.map((key) => [
       key,
       { original: `car/${key}.jpg` },
     ]),
   );
-  assert.deepEqual(requirements.missingInspectionImages({ images }), []);
+  assert.deepEqual(requirements.inspectionPhotoIssues({ images }), []);
   delete images.rightImage;
   images.RightImage = { original: "car/right.jpg" };
-  assert.deepEqual(requirements.missingInspectionImages({ images }), [
-    "rightImage",
-  ]);
+  assert.deepEqual(requirements.inspectionPhotoIssues({ images }), []);
   images.rightImage = "car/right.jpg";
-  assert.deepEqual(requirements.missingInspectionImages({ images }), []);
+  assert.deepEqual(requirements.inspectionPhotoIssues({ images }), []);
   images.InfotainmentImage = { original: "file:///local.jpg" };
-  assert.deepEqual(requirements.missingInspectionImages({ images }), [
-    "InfotainmentImage",
-  ]);
+  assert.deepEqual(
+    requirements.inspectionPhotoIssues({ images }).map((issue) => issue.field),
+    ["InfotainmentImage"],
+  );
+  assert.deepEqual(requirements.inspectionPhotoIssues({ images: {} }), []);
 });
 test("odometer and compliance fallbacks agree with the displayed upload count", () => {
   const data = requirements.inspectionImages({
@@ -353,7 +353,7 @@ test("actual review payload is stable across retries and preserves all photos an
     year: 2026,
     registrationPlate: "TEST",
     images: Object.fromEntries(
-      requirements.REQUIRED_IMAGE_KEYS.map((key) => [
+      requirements.VEHICLE_IMAGE_KEYS.map((key) => [
         key,
         { original: `car/${key}.jpg` },
       ]),
@@ -397,7 +397,7 @@ test("actual review payload is stable across retries and preserves all photos an
     damageSeverity: "Minor",
     repairRequired: "Yes",
   });
-  for (const key of requirements.REQUIRED_IMAGE_KEYS)
+  for (const key of requirements.VEHICLE_IMAGE_KEYS)
     assert.equal(first[key].original, `car/${key}.jpg`);
   assert.throws(() => buildSubmissionPayload(inspection), /sign in again/);
   assert.throws(
@@ -476,9 +476,9 @@ test("known server service failures reach the user without being mistaken for ex
   });
   assert.doesNotMatch(unknown.message, /private internal stack trace/);
 });
-test("photo rules allow omitted optional photos and analysis, but require uploaded photos on every required field", () => {
+test("submission accepts no photos or any subset without requiring AI analysis", () => {
   const images = Object.fromEntries(
-    requirements.REQUIRED_IMAGE_KEYS.map((key) => [
+    requirements.VEHICLE_IMAGE_KEYS.map((key) => [
       key,
       { original: `car/${key}.jpg` },
     ]),
@@ -494,27 +494,50 @@ test("photo rules allow omitted optional photos and analysis, but require upload
   assert.deepEqual(payload.bookImages, []);
   assert.deepEqual(payload.damages, []);
   for (const key of requirements.OPTIONAL_IMAGE_KEYS)
-    assert.equal(payload[key], null);
-  for (const key of requirements.REQUIRED_IMAGE_KEYS) {
-    const issues = requirements.inspectionPhotoIssues({
-      images: { ...images, [key]: null },
-    });
-    assert.ok(issues.some((issue) => issue.field === key));
-    assert.throws(
-      () =>
-        buildSubmissionPayload(
-          { images: { ...images, [key]: null } },
-          "tech@example.com",
-        ),
-      new RegExp(
-        requirements.IMAGE_LABELS[key].replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
-      ),
+    assert.equal(payload[key], undefined);
+  for (const key of requirements.VEHICLE_IMAGE_KEYS) {
+    const partial = buildSubmissionPayload(
+      { images: { ...images, [key]: null } },
+      "tech@example.com",
     );
+    assert.equal(partial[key], undefined);
+    const single = buildSubmissionPayload(
+      { images: { [key]: images[key] } },
+      "tech@example.com",
+    );
+    assert.equal(single[key].original, `car/${key}.jpg`);
+  }
+  const empty = buildSubmissionPayload({}, "tech@example.com");
+  for (const key of [...requirements.VEHICLE_IMAGE_KEYS, ...requirements.OPTIONAL_IMAGE_KEYS])
+    assert.equal(empty[key], undefined);
+});
+test("new submissions omit missing nested photos while edits explicitly clear them", () => {
+  const { buildSubmissionPayload } = load("inspectionSubmission", {
+    "./inspectionRequirements": requirements,
+  });
+  const inspection = {
+    images: {
+      frontImage: "car/front.jpg",
+      leftImage: { original: "car/left.jpg", damages: [] },
+    },
+  };
+  for (const _id of [undefined, "existing-inspection"]) {
+    const body = JSON.parse(JSON.stringify(buildSubmissionPayload(
+      { ...inspection, _id },
+      "tech@example.com",
+    )));
+    assert.deepEqual(body.frontImage, { original: "car/front.jpg", damages: [] });
+    assert.deepEqual(body.leftImage, { original: "car/left.jpg", damages: [] });
+    for (const key of [...requirements.VEHICLE_IMAGE_KEYS, ...requirements.OPTIONAL_IMAGE_KEYS]) {
+      if (key === "frontImage" || key === "leftImage") continue;
+      if (_id) assert.equal(body[key], null);
+      else assert.equal(Object.hasOwn(body, key), false, key);
+    }
   }
 });
 test("optional photos may be absent but incomplete attachments and damage entries cannot be submitted", () => {
   const images = Object.fromEntries(
-    requirements.REQUIRED_IMAGE_KEYS.map((key) => [
+    requirements.VEHICLE_IMAGE_KEYS.map((key) => [
       key,
       { original: `car/${key}.jpg` },
     ]),

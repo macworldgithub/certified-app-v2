@@ -3,7 +3,7 @@ export const WHEEL_DIAMETER_OPTIONS = Array.from(
   { length: 12 },
   (_, index) => `${index + 13} Inch`,
 );
-export const REQUIRED_IMAGE_KEYS = [
+export const VEHICLE_IMAGE_KEYS = [
   "frontImage",
   "LHFImage",
   "leftImage",
@@ -54,7 +54,7 @@ export const OPTIONAL_IMAGE_KEYS = [
   "interiorBackImage",
 ];
 export const PHOTO_REQUIREMENTS_TEXT =
-  "Required: all 18 vehicle photos below. Optional: service-book and extra vehicle photos. Additional damage entries are optional, but each entry needs an uploaded photo and a description. AI analysis is optional.";
+  "Vehicle, odometer, service-book and extra photos are optional. You can submit without adding them. Any photo you attach must finish uploading. Additional damage entries are optional, but each entry requires an uploaded photo and a description. AI analysis is optional.";
 export const imageKey = (value) => {
   const key = typeof value === "string" ? value : value?.original || value?.key;
   return typeof key === "string" ? key.trim() : "";
@@ -81,18 +81,10 @@ export function inspectionImages(inspection) {
       : inspection.images?.VINPlate,
   };
 }
-export const missingInspectionImages = (inspection) => {
-  const images = inspectionImages(inspection);
-  return REQUIRED_IMAGE_KEYS.filter((key) => !isUploadedImage(images[key]));
-};
-
 export function inspectionPhotoIssues(inspection) {
-  const issues = missingInspectionImages(inspection).map((field) => ({
-    field,
-    message: `${IMAGE_LABELS[field]} is required.`,
-  }));
+  const issues = [];
   const images = inspectionImages(inspection);
-  for (const field of OPTIONAL_IMAGE_KEYS) {
+  for (const field of [...VEHICLE_IMAGE_KEYS, ...OPTIONAL_IMAGE_KEYS]) {
     if (images[field] != null && !isUploadedImage(images[field]))
       issues.push({
         field,

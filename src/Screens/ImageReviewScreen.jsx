@@ -50,7 +50,7 @@ export default function ImageReviewScreen({ navigation, route }) {
         <ScrollView contentContainerStyle={tw`pb-32 px-4 pt-4`}>
           <Header title={title || "Image Review"} onBack={() => navigation.replace("CaptureWithSilhouette", { stepIndex })} />
 
-          <Text style={tw`text-gray-600 my-3`}>The original photo is required. AI analysis is optional; you can continue without it.</Text>
+          <Text style={tw`text-gray-600 my-3`}>This photo and AI analysis are optional; you can continue without them.</Text>
           <ImageComparison
             partKey={partKey}
             images={images}

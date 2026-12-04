@@ -1,5 +1,5 @@
 import {
-  REQUIRED_IMAGE_KEYS,
+  VEHICLE_IMAGE_KEYS,
   OPTIONAL_IMAGE_KEYS,
   inspectionPhotoIssues,
   imageKey,
@@ -43,6 +43,8 @@ export function buildSubmissionPayload(inspection, inspectorEmail) {
     throw new Error(issues.map((issue) => issue.message).join("\n"));
   const books = inspection.bookImages || [];
   const images = inspectionImages(inspection);
+  // New inspections omit unattached photos; edits use null to clear saved photos.
+  const emptyImage = inspection._id ? null : undefined;
   const payload = {
     vin: text(inspection.vin),
     make: text(inspection.make),
@@ -58,15 +60,11 @@ export function buildSubmissionPayload(inspection, inspectorEmail) {
     complianceDate: toIsoDate(inspection.complianceDate),
     inspectorEmail,
     ...Object.fromEntries(
-      REQUIRED_IMAGE_KEYS.map((key) => [
+      [...VEHICLE_IMAGE_KEYS, ...OPTIONAL_IMAGE_KEYS].map((key) => [
         key,
-        prepareImageAnalysis(images[key]),
-      ]),
-    ),
-    ...Object.fromEntries(
-      OPTIONAL_IMAGE_KEYS.map((key) => [
-        key,
-        isUploadedImage(images[key]) ? prepareImageAnalysis(images[key]) : null,
+        isUploadedImage(images[key])
+          ? prepareImageAnalysis(images[key])
+          : emptyImage,
       ]),
     ),
     odometer:

@@ -193,7 +193,7 @@ test("all 18 image steps upload from Gallery even without camera permission or h
   assert.equal(Object.keys(state.getState().inspection.images).length, 18);
 });
 
-test("review shows all uploaded thumbnails, maps rightImage, and blocks missing photos", async () => {
+test("review shows uploaded thumbnails and permits skipped vehicle photos", async () => {
   const flow = loadFile("utils/InspectionFlowConfig.js", {});
   const requirements = loadFile("utils/inspectionRequirements.js", {});
   const Screen = loadFile("src/Screens/ReviewInspection.jsx", {
@@ -212,7 +212,7 @@ test("review shows all uploaded thumbnails, maps rightImage, and blocks missing 
     "@react-native-async-storage/async-storage": {},
   }).default;
   const images = Object.fromEntries(
-    requirements.REQUIRED_IMAGE_KEYS.map((key) => [
+    requirements.VEHICLE_IMAGE_KEYS.map((key) => [
       key,
       { original: `car/${key}.jpg` },
     ]),
@@ -244,9 +244,12 @@ test("review shows all uploaded thumbnails, maps rightImage, and blocks missing 
     state.dispatch(setImages({ ...images, InfotainmentImage: null })),
   );
   assert.equal(renderer.root.findAllByType("SignedImage").length, 17);
-  button = text(renderer, "Add 1 required photo(s)").parent;
-  assert.equal(button.props.disabled, true);
+  button = text(renderer, "Submit For Approval").parent;
+  assert.equal(button.props.disabled, false);
   assert.ok(text(renderer, "Add Photo — Camera or Gallery"));
+  await act(async () => state.dispatch(setImages({})));
+  assert.equal(renderer.root.findAllByType("SignedImage").length, 0);
+  assert.equal(text(renderer, "Submit For Approval").parent.props.disabled, false);
   await act(async () => renderer.unmount());
 });
 test("availability distinguishes disabled accounts, offline errors, and enabled inspections", async () => {
@@ -290,7 +293,7 @@ test("availability distinguishes disabled accounts, offline errors, and enabled 
   }
 });
 
-test("failed submission retains photos and retries with the same idempotency key; double tap sends once", async () => {
+test("partial-photo submission omits missing photos, retains uploads on failure and retries once", async () => {
   const flow = loadFile("utils/InspectionFlowConfig.js", {});
   const requirements = loadFile("utils/inspectionRequirements.js", {});
   const submission = loadFile("utils/inspectionSubmission.js", {
@@ -324,12 +327,10 @@ test("failed submission retains photos and retries with the same idempotency key
     "../../utils/inspectionSubmission": submission,
     "@react-native-async-storage/async-storage": storage,
   }).default;
-  const images = Object.fromEntries(
-    requirements.REQUIRED_IMAGE_KEYS.map((key) => [
-      key,
-      { original: `car/${key}.jpg` },
-    ]),
-  );
+  const images = {
+    frontImage: { original: "car/frontImage.jpg" },
+    leftImage: { original: "car/leftImage.jpg" },
+  };
   const state = store({
     images,
     vin: "TEST",
@@ -362,7 +363,14 @@ test("failed submission retains photos and retries with the same idempotency key
   }
   assert.equal(calls.length, 1);
   assert.equal(resetCount, 0);
-  assert.equal(Object.keys(state.getState().inspection.images).length, 18);
+  assert.deepEqual(state.getState().inspection.images, images);
+  const submitted = JSON.parse(calls[0].options.body);
+  assert.equal(submitted.frontImage.original, "car/frontImage.jpg");
+  assert.equal(submitted.leftImage.original, "car/leftImage.jpg");
+  for (const key of [...requirements.VEHICLE_IMAGE_KEYS, ...requirements.OPTIONAL_IMAGE_KEYS]) {
+    if (key === "frontImage" || key === "leftImage") continue;
+    assert.equal(Object.hasOwn(submitted, key), false, key);
+  }
   fail = false;
   await act(async () => {
     await text(renderer, "Submit For Approval").parent.props.onPress();
@@ -553,7 +561,7 @@ test("Review explains required/optional rules, previews optional photos, and blo
     "@react-native-async-storage/async-storage": {},
   }).default;
   const images = Object.fromEntries(
-    requirements.REQUIRED_IMAGE_KEYS.map((key) => [
+    requirements.VEHICLE_IMAGE_KEYS.map((key) => [
       key,
       { original: `car/${key}.jpg` },
     ]),
@@ -636,10 +644,27 @@ test("Review explains required/optional rules, previews optional photos, and blo
   );
   assert.equal(renderer.root.findAllByType("SignedImage").length, 17);
   assert.equal(
-    text(renderer, "Add 1 required photo(s)").parent.props.disabled,
+    text(renderer, "Fix attached photos before submitting").parent.props.disabled,
     true,
   );
   assert.ok(text(renderer, "No Image Uploaded"));
+  await act(async () =>
+    renderer.root.findByProps({ accessibilityLabel: "Remove Infotainment Image" }).props.onPress(),
+  );
+  assert.equal(text(renderer, "Submit For Approval").parent.props.disabled, false);
+  await act(async () => {
+    state.dispatch(action({ field: "odometerImage", value: "car/odo-fallback.jpg" }));
+    state.dispatch(setImages({ VINPlate: { original: "car/vin-fallback.jpg" } }));
+  });
+  assert.equal(renderer.root.findAllByType("SignedImage").length, 2);
+  await act(async () =>
+    renderer.root.findByProps({ accessibilityLabel: "Remove Odometer Image" }).props.onPress(),
+  );
+  await act(async () =>
+    renderer.root.findByProps({ accessibilityLabel: "Remove Compliance Plate Image" }).props.onPress(),
+  );
+  assert.equal(renderer.root.findAllByType("SignedImage").length, 0);
+  assert.equal(text(renderer, "Submit For Approval").parent.props.disabled, false);
   await act(async () => renderer.unmount());
 });
 test("service-book gallery uploads show signed thumbnails, remain optional and return to Review", async () => {
