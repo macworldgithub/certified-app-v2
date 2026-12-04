@@ -147,6 +147,10 @@ test("all 18 image steps upload from Gallery even without camera permission or h
     ...common,
     "../../utils/InspectionFlowConfig": flow,
     "react-native-vision-camera": { Camera, useCameraDevice: () => null },
+    "../../utils/inspectionRequirements": loadFile(
+      "utils/inspectionRequirements.js",
+      {},
+    ),
     "react-native-heroicons/outline": {
       CameraIcon: "Icon",
       XMarkIcon: "Icon",
@@ -272,6 +276,7 @@ test("availability distinguishes disabled accounts, offline errors, and enabled 
       "Vehicle inspections are disabled",
     ],
     [new Error("Connection unavailable"), "Unable to check inspection access"],
+    [{}, "Unable to check inspection access"],
     [{ enabled: true }, null],
   ]) {
     outcome = expected[0];
@@ -526,4 +531,228 @@ test("inspection rating preserves the card and displays the actual AI failure re
     console.log = previousLog;
     console.error = previousError;
   }
+});
+test("Review explains required/optional rules, previews optional photos, and blocks only incomplete attachments", async () => {
+  const requirements = loadFile("utils/inspectionRequirements.js", {});
+  const Screen = loadFile("src/Screens/ReviewInspection.jsx", {
+    ...common,
+    "../../utils/config": "https://api.example.com",
+    "../components/SignedImage": "SignedImage",
+    "../../utils/inspectionNetwork": {
+      inspectionFetch: async () => {
+        throw new Error("Unexpected submit");
+      },
+      newRequestId: () => "key",
+    },
+    "../../utils/InspectionFlowConfig": loadFile(
+      "utils/InspectionFlowConfig.js",
+      {},
+    ),
+    "../../utils/inspectionRequirements": requirements,
+    "../../utils/inspectionSubmission": { buildSubmissionPayload() {} },
+    "@react-native-async-storage/async-storage": {},
+  }).default;
+  const images = Object.fromEntries(
+    requirements.REQUIRED_IMAGE_KEYS.map((key) => [
+      key,
+      { original: `car/${key}.jpg` },
+    ]),
+  );
+  const state = store({ images, bookImages: [], damages: [] });
+  let renderer;
+  await act(async () => {
+    renderer = create(
+      React.createElement(
+        Provider,
+        { store: state },
+        React.createElement(Screen, { navigation: {} }),
+      ),
+    );
+  });
+  assert.ok(text(renderer, requirements.PHOTO_REQUIREMENTS_TEXT));
+  assert.equal(
+    text(renderer, "Submit For Approval").parent.props.disabled,
+    false,
+  );
+  await act(async () =>
+    state.dispatch(
+      action({ field: "bookImages", value: [{ key: "car/book.jpg" }] }),
+    ),
+  );
+  assert.ok(
+    renderer.root
+      .findAllByType("SignedImage")
+      .some((node) => node.props.s3Key === "car/book.jpg"),
+  );
+  assert.equal(
+    text(renderer, "Submit For Approval").parent.props.disabled,
+    false,
+  );
+  await act(async () =>
+    state.dispatch(
+      action({ field: "bookImages", value: [{ key: "file:///book.jpg" }] }),
+    ),
+  );
+  assert.equal(
+    text(renderer, "Fix attached photos before submitting").parent.props
+      .disabled,
+    true,
+  );
+  assert.equal(renderer.root.findAllByType("SignedImage").length, 18);
+  await act(async () =>
+    text(renderer, "Remove optional photo").parent.props.onPress(),
+  );
+  assert.equal(
+    text(renderer, "Submit For Approval").parent.props.disabled,
+    false,
+  );
+  await act(async () =>
+    state.dispatch(
+      action({
+        field: "damages",
+        value: [{ key: "car/damage.jpg", description: " " }],
+      }),
+    ),
+  );
+  assert.equal(
+    text(renderer, "Fix attached photos before submitting").parent.props
+      .disabled,
+    true,
+  );
+  await act(async () =>
+    text(renderer, "Remove damage entry").parent.props.onPress(),
+  );
+  assert.equal(
+    text(renderer, "Submit For Approval").parent.props.disabled,
+    false,
+  );
+  await act(async () =>
+    state.dispatch(
+      setImages({
+        ...images,
+        InfotainmentImage: { original: "file:///not-uploaded.jpg" },
+      }),
+    ),
+  );
+  assert.equal(renderer.root.findAllByType("SignedImage").length, 17);
+  assert.equal(
+    text(renderer, "Add 1 required photo(s)").parent.props.disabled,
+    true,
+  );
+  assert.ok(text(renderer, "No Image Uploaded"));
+  await act(async () => renderer.unmount());
+});
+test("service-book gallery uploads show signed thumbnails, remain optional and return to Review", async () => {
+  const navigationCalls = [];
+  const Screen = loadFile("src/Screens/InspectionWizardStepFour.jsx", {
+    ...common,
+    "../components/SignedImage": "SignedImage",
+    "../../utils/inspectionRequirements": loadFile(
+      "utils/inspectionRequirements.js",
+      {},
+    ),
+    "@react-native-community/datetimepicker": "DateTimePicker",
+    "../../utils/inspectionMedia": {
+      pickInspectionPhotos: async () => [
+        { uri: "file:///book.jpg", type: "image/jpg" },
+      ],
+      uploadInspectionPhoto: async () => "car/book-new.jpg",
+    },
+  }).default;
+  const state = store({
+    serviceHistoryPresent: "Yes",
+    bookImages: [{ key: "car/book-old.jpg" }],
+  });
+  let renderer;
+  await act(async () => {
+    renderer = create(
+      React.createElement(
+        Provider,
+        { store: state },
+        React.createElement(Screen, {
+          navigation: { navigate: (...args) => navigationCalls.push(args) },
+          route: { params: { returnToReview: true } },
+        }),
+      ),
+    );
+  });
+  assert.ok(text(renderer, "Service-book photos (Optional)"));
+  assert.equal(
+    renderer.root.findAllByType("SignedImage")[0].props.s3Key,
+    "car/book-old.jpg",
+  );
+  await act(async () =>
+    text(renderer, "Upload from Gallery / Choose Photo").parent.props.onPress(),
+  );
+  assert.equal(renderer.root.findAllByType("SignedImage").length, 2);
+  assert.equal(
+    state.getState().inspection.bookImages[1].key,
+    "car/book-new.jpg",
+  );
+  await act(async () => text(renderer, "Next").parent.props.onPress());
+  assert.equal(navigationCalls.at(-1)[0], "ReviewInspection");
+  await act(async () => renderer.unmount());
+});
+test("damage photo batches cannot silently discard entries without descriptions", async () => {
+  const alerts = [];
+  const Screen = loadFile("src/Screens/InspectionWizardStepSix.jsx", {
+    ...common,
+    "react-native": {
+      ...native,
+      Alert: { alert: (...args) => alerts.push(args) },
+    },
+    "../../utils/config": "https://api.example.com",
+    "../../utils/inspectionRequirements": loadFile(
+      "utils/inspectionRequirements.js",
+      {},
+    ),
+    "../../utils/inspectionFunctions": {
+      signUrl: async (key) => `https://storage.example/${key}`,
+    },
+    "../../utils/inspectionNetwork": {
+      inspectionFetch: async () => {
+        throw new Error("Unexpected request");
+      },
+    },
+    "../../utils/inspectionMedia": {
+      pickInspectionPhotos: async () => [
+        { uri: "file:///one.jpg" },
+        { uri: "file:///two.jpg" },
+      ],
+      uploadInspectionPhoto: async (asset) =>
+        asset.uri.includes("one") ? "car/one.jpg" : "car/two.jpg",
+    },
+  }).default;
+  const state = store({ damagePresent: "Yes", damages: [] });
+  let renderer;
+  await act(async () => {
+    renderer = create(
+      React.createElement(
+        Provider,
+        { store: state },
+        React.createElement(Screen, { navigation: {} }),
+      ),
+    );
+  });
+  await act(async () => text(renderer, "Add Damage").parent.props.onPress());
+  await act(async () =>
+    text(renderer, "Upload from Gallery / Choose Photo").parent.props.onPress(),
+  );
+  const descriptions = renderer.root
+    .findAllByType("TextInput")
+    .filter((node) => node.props.placeholder === "Description (required)");
+  assert.equal(descriptions.length, 2);
+  await act(async () => descriptions[0].props.onChangeText("Dent"));
+  await act(async () => text(renderer, "Save").parent.props.onPress());
+  assert.equal(state.getState().inspection.damages.length, 0);
+  assert.match(alerts.at(-1)[1], /each damage entry|Each damage entry/);
+  await act(async () =>
+    renderer.root
+      .findAllByType("TextInput")
+      .filter((node) => node.props.placeholder === "Description (required)")[1]
+      .props.onChangeText("Scratch"),
+  );
+  await act(async () => text(renderer, "Save").parent.props.onPress());
+  assert.equal(state.getState().inspection.damages.length, 2);
+  await act(async () => renderer.unmount());
 });

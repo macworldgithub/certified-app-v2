@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { View, ScrollView } from "react-native";
+import { View, ScrollView, Text } from "react-native";
 import tw from "tailwind-react-native-classnames";
 import { useDispatch, useSelector } from "react-redux";
 
@@ -50,6 +50,7 @@ export default function ImageReviewScreen({ navigation, route }) {
         <ScrollView contentContainerStyle={tw`pb-32 px-4 pt-4`}>
           <Header title={title || "Image Review"} onBack={() => navigation.replace("CaptureWithSilhouette", { stepIndex })} />
 
+          <Text style={tw`text-gray-600 my-3`}>The original photo is required. AI analysis is optional; you can continue without it.</Text>
           <ImageComparison
             partKey={partKey}
             images={images}

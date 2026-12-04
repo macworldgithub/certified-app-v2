@@ -14,6 +14,7 @@ export function withInspectionAvailability(Screen) {
         setState(null);
         inspectionJson("/inspections/availability")
           .then((value) => {
+            if (typeof value?.enabled !== "boolean") throw new Error("Unable to confirm inspection access. Please try again.");
             if (active) setState(value);
           })
           .catch((error) => {

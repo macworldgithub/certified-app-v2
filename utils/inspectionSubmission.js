@@ -1,9 +1,10 @@
 import {
   REQUIRED_IMAGE_KEYS,
+  OPTIONAL_IMAGE_KEYS,
+  inspectionPhotoIssues,
   imageKey,
   inspectionImages,
   normalizeWheelDiameter,
-  missingInspectionImages,
   isUploadedImage,
 } from "./inspectionRequirements";
 const text = (value) => String(value ?? "").trim();
@@ -37,16 +38,10 @@ export function prepareImageAnalysis(image) {
 export function buildSubmissionPayload(inspection, inspectorEmail) {
   if (!inspectorEmail)
     throw new Error("Please sign in again before submitting this inspection.");
-  const missing = missingInspectionImages(inspection);
-  if (missing.length)
-    throw new Error(
-      `Add all required vehicle photos before submitting: ${missing.join(", ")}.`,
-    );
+  const issues = inspectionPhotoIssues(inspection);
+  if (issues.length)
+    throw new Error(issues.map((issue) => issue.message).join("\n"));
   const books = inspection.bookImages || [];
-  if (books.some((image) => !isUploadedImage(image)))
-    throw new Error(
-      "Some service-book photos have not been uploaded. Please replace them in the Service History step.",
-    );
   const images = inspectionImages(inspection);
   const payload = {
     vin: text(inspection.vin),
@@ -66,6 +61,12 @@ export function buildSubmissionPayload(inspection, inspectorEmail) {
       REQUIRED_IMAGE_KEYS.map((key) => [
         key,
         prepareImageAnalysis(images[key]),
+      ]),
+    ),
+    ...Object.fromEntries(
+      OPTIONAL_IMAGE_KEYS.map((key) => [
+        key,
+        isUploadedImage(images[key]) ? prepareImageAnalysis(images[key]) : null,
       ]),
     ),
     odometer:

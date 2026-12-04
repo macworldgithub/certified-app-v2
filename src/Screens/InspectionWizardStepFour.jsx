@@ -17,10 +17,14 @@ import { setInspectionData } from "../redux/slices/inspectionSlice";
 import AppIcon from "../components/AppIcon";
 import SafeAreaWrapper from "../components/SafeAreaWrapper";
 import DateTimePicker from "@react-native-community/datetimepicker";
-import { pickInspectionPhotos, uploadInspectionPhoto } from "../../utils/inspectionMedia";
-import { signUrl } from "../../utils/inspectionFunctions";
+import {
+  pickInspectionPhotos,
+  uploadInspectionPhoto,
+} from "../../utils/inspectionMedia";
+import SignedImage from "../components/SignedImage";
+import { imageKey, isUploadedImage } from "../../utils/inspectionRequirements";
 
-export default function InspectionWizardStepFour({ navigation }) {
+export default function InspectionWizardStepFour({ navigation, route }) {
   const dispatch = useDispatch();
   const {
     serviceBookPresent,
@@ -37,42 +41,13 @@ export default function InspectionWizardStepFour({ navigation }) {
 
   const [showLastDatePicker, setShowLastDatePicker] = useState(false);
   const [uploading, setUploading] = useState(false);
-  const [previewUrls, setPreviewUrls] = useState({});
   const [deletingIndex, setDeletingIndex] = useState(null);
-
-  useEffect(() => {
-    const loadPreviews = async () => {
-      if (!bookImages || bookImages.length === 0) {
-        setPreviewUrls({});
-        return;
-      }
-      const urls = { ...previewUrls };
-      let hasNew = false;
-      for (const img of bookImages) {
-        const key = typeof img === "string" ? img : img.key;
-        if (key && !urls[key]) {
-          try {
-            const signed = await signUrl(key);
-            if (signed) {
-              urls[key] = signed;
-              hasNew = true;
-            }
-          } catch (err) {
-            console.log("Failed to sign URL for key:", key, err);
-          }
-        }
-      }
-      if (hasNew) setPreviewUrls(urls);
-    };
-    loadPreviews();
-  }, [bookImages]);
 
   const handleSelect = (field, value) => {
     dispatch(setInspectionData({ field, value }));
 
     if (field === "serviceBookPresent" && value === "No") {
       dispatch(setInspectionData({ field: "bookImages", value: [] }));
-      setPreviewUrls({});
     }
 
     if (field === "serviceHistoryPresent" && value === "No") {
@@ -102,7 +77,8 @@ export default function InspectionWizardStepFour({ navigation }) {
   };
 
   const handleNext = () => {
-    navigation.navigate("CaptureWithSilhouette", { stepIndex: 0 });
+    if (route?.params?.returnToReview) navigation.navigate("ReviewInspection");
+    else navigation.navigate("CaptureWithSilhouette", { stepIndex: 0 });
   };
   const handleBack = () => navigation.goBack();
 
@@ -120,10 +96,17 @@ export default function InspectionWizardStepFour({ navigation }) {
       const [asset] = await pickInspectionPhotos(source);
       if (!asset) return;
       const key = await uploadInspectionPhoto(asset);
-      dispatch(setInspectionData({ field: "bookImages", value: [...bookImages, { key }] }));
+      dispatch(
+        setInspectionData({
+          field: "bookImages",
+          value: [...bookImages, { key }],
+        }),
+      );
     } catch (error) {
       Alert.alert("Photo Upload Failed", error.message);
-    } finally { setUploading(false); }
+    } finally {
+      setUploading(false);
+    }
   };
 
   return (
@@ -199,9 +182,13 @@ export default function InspectionWizardStepFour({ navigation }) {
                 </Text>
                 <View style={tw`mb-4`}>
                   <Text style={tw`text-gray-500 mb-4 mt-4`}>
-                    Upload Service Book Pages
+                    Service-book photos (Optional)
                   </Text>
 
+                  <Text style={tw`text-gray-600 mb-3`}>
+                    You can submit without service-book photos. Any photo you
+                    add must finish uploading.
+                  </Text>
                   {uploading && (
                     <View style={tw`flex-row items-center mb-4`}>
                       <ActivityIndicator size="small" color="#16a34a" />
@@ -216,7 +203,7 @@ export default function InspectionWizardStepFour({ navigation }) {
                       style={tw`flex-1 bg-green-700 py-4 rounded-xl mr-2`}
                     >
                       <Text style={tw`text-white text-center font-medium`}>
-                        Camera
+                        Capture Photo
                       </Text>
                     </TouchableOpacity>
 
@@ -226,7 +213,7 @@ export default function InspectionWizardStepFour({ navigation }) {
                       style={tw`flex-1 bg-green-700 py-4 rounded-xl`}
                     >
                       <Text style={tw`text-white text-center font-medium`}>
-                        Gallery
+                        Upload from Gallery / Choose Photo
                       </Text>
                     </TouchableOpacity>
                   </View>
@@ -234,19 +221,24 @@ export default function InspectionWizardStepFour({ navigation }) {
                   {/* Image Grid */}
                   <View style={tw`flex-row flex-wrap -m-1`}>
                     {bookImages.map((item, idx) => {
-                      const key = item.key;
-                      const url = item.uri || item.key;
+                      const key = imageKey(item);
 
                       return (
                         <View
                           key={`${key}-${idx}`}
                           style={tw`w-28 h-32 m-1 relative bg-gray-100 rounded-xl overflow-hidden`}
                         >
-                          <Image
-                            source={{ uri: url }}
-                            style={tw`w-full h-full`}
-                            resizeMode="cover"
-                          />
+                          {isUploadedImage(item) ? (
+                            <SignedImage
+                              s3Key={key}
+                              style={tw`w-full h-full`}
+                              resizeMode="cover"
+                            />
+                          ) : (
+                            <Text style={tw`text-red-700 p-2`}>
+                              Photo not uploaded. Replace or remove it.
+                            </Text>
+                          )}
 
                           <TouchableOpacity
                             onPress={() => handleDeleteImage(idx)}
@@ -358,6 +350,7 @@ export default function InspectionWizardStepFour({ navigation }) {
             <TouchableOpacity
               style={tw`bg-green-700 py-3 rounded-xl shadow-md`}
               onPress={handleNext}
+              disabled={uploading}
             >
               <Text style={tw`text-white text-center text-lg font-semibold`}>
                 Next

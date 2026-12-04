@@ -66,7 +66,7 @@ export const INSPECTION_FLOW = [
   },
   {
     key: "RearSeatImage",
-    title: "Rare Seat Image",
+    title: "Rear Seat Image",
     silhouette: require("../assets/RPInterior.png"),
   },
   {

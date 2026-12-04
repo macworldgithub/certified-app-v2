@@ -476,3 +476,114 @@ test("known server service failures reach the user without being mistaken for ex
   });
   assert.doesNotMatch(unknown.message, /private internal stack trace/);
 });
+test("photo rules allow omitted optional photos and analysis, but require uploaded photos on every required field", () => {
+  const images = Object.fromEntries(
+    requirements.REQUIRED_IMAGE_KEYS.map((key) => [
+      key,
+      { original: `car/${key}.jpg` },
+    ]),
+  );
+  assert.deepEqual(requirements.inspectionPhotoIssues({ images }), []);
+  const { buildSubmissionPayload } = load("inspectionSubmission", {
+    "./inspectionRequirements": requirements,
+  });
+  const payload = buildSubmissionPayload(
+    { images, vin: "TEST" },
+    "tech@example.com",
+  );
+  assert.deepEqual(payload.bookImages, []);
+  assert.deepEqual(payload.damages, []);
+  for (const key of requirements.OPTIONAL_IMAGE_KEYS)
+    assert.equal(payload[key], null);
+  for (const key of requirements.REQUIRED_IMAGE_KEYS) {
+    const issues = requirements.inspectionPhotoIssues({
+      images: { ...images, [key]: null },
+    });
+    assert.ok(issues.some((issue) => issue.field === key));
+    assert.throws(
+      () =>
+        buildSubmissionPayload(
+          { images: { ...images, [key]: null } },
+          "tech@example.com",
+        ),
+      new RegExp(
+        requirements.IMAGE_LABELS[key].replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+      ),
+    );
+  }
+});
+test("optional photos may be absent but incomplete attachments and damage entries cannot be submitted", () => {
+  const images = Object.fromEntries(
+    requirements.REQUIRED_IMAGE_KEYS.map((key) => [
+      key,
+      { original: `car/${key}.jpg` },
+    ]),
+  );
+  for (const value of [
+    "file:///local.jpg",
+    "content://image/1",
+    "ph://1",
+    "blob:local",
+    "data:image/jpeg;base64,abc",
+    { original: 123 },
+    {},
+  ])
+    assert.equal(requirements.isUploadedImage(value), false);
+  assert.ok(
+    requirements
+      .inspectionPhotoIssues({
+        images,
+        bookImages: [{ key: "file:///book.jpg" }],
+      })
+      .some((issue) => issue.field === "bookImages"),
+  );
+  assert.ok(
+    requirements
+      .inspectionPhotoIssues({
+        images,
+        damages: [{ key: "car/damage.jpg", description: "   " }],
+      })
+      .some((issue) => issue.field === "damages"),
+  );
+  assert.ok(
+    requirements
+      .inspectionPhotoIssues({ images, damages: [{ description: "Dent" }] })
+      .some((issue) => issue.field === "damages"),
+  );
+  assert.deepEqual(
+    requirements.inspectionPhotoIssues({
+      images: { ...images, engineImage: { original: "car/engine.jpg" } },
+      bookImages: ["car/book.jpg"],
+      damages: [{ key: "car/damage.jpg", description: "Dent" }],
+    }),
+    [],
+  );
+});
+test("network failure logs capture request details and redact credentials", async () => {
+  const api = network(),
+    oldFetch = global.fetch,
+    oldError = console.error,
+    logs = [];
+  try {
+    console.error = (...args) => logs.push(args);
+    global.fetch = async () =>
+      new Response('{"message":"invalid photo"}', { status: 400 });
+    await assert.rejects(
+      api.inspectionJson("/inspections", {
+        method: "POST",
+        body: JSON.stringify({
+          frontImage: { original: "car/front.jpg" },
+          password: "secret",
+        }),
+      }),
+    );
+    const entry = logs[0][1];
+    assert.equal(entry.request.headers.Authorization, "[REDACTED]");
+    assert.equal(entry.request.body.password, "[REDACTED]");
+    assert.equal(entry.request.body.frontImage.original, "car/front.jpg");
+    assert.match(entry.responseBody, /invalid photo/);
+  } finally {
+    global.fetch = oldFetch;
+    console.error = oldError;
+  }
+});

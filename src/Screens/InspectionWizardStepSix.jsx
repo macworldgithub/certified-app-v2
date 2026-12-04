@@ -22,6 +22,7 @@ import SafeAreaWrapper from "../components/SafeAreaWrapper";
 import API_BASE_URL from "../../utils/config";
 import { signUrl } from "../../utils/inspectionFunctions";
 import { pickInspectionPhotos, uploadInspectionPhoto } from "../../utils/inspectionMedia";
+import { isUploadedImage } from "../../utils/inspectionRequirements";
 import { inspectionFetch } from "../../utils/inspectionNetwork";
 
 export default function InspectionWizardStepSix({ navigation }) {
@@ -454,7 +455,7 @@ export default function InspectionWizardStepSix({ navigation }) {
               style={tw`mb-2 bg-white border border-gray-300 rounded-xl p-4`}
             >
               <Text style={tw`text-gray-500 mb-1`}>
-                Is there any furthur more damage present in your vehicle?
+                Are there any additional damages? Extra damage entries are optional; each entry requires a photo and description.
               </Text>
               <View style={tw`flex-row justify-between`}>
                 {["Yes", "No"].map((opt) => (
@@ -653,7 +654,7 @@ export default function InspectionWizardStepSix({ navigation }) {
                 disabled={uploading}
                 style={tw`flex-1 bg-green-600 py-3 rounded-lg mr-2 items-center`}
               >
-                <Text style={tw`text-white font-semibold`}>Camera</Text>
+                <Text style={tw`text-white font-semibold`}>Capture Photo</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -661,7 +662,7 @@ export default function InspectionWizardStepSix({ navigation }) {
                 disabled={uploading}
                 style={tw`flex-1 bg-green-600 py-3 rounded-lg items-center`}
               >
-                <Text style={tw`text-white font-semibold`}>Gallery</Text>
+                <Text style={tw`text-white font-semibold`}>Upload from Gallery / Choose Photo</Text>
               </TouchableOpacity>
             </View>
 
@@ -784,13 +785,11 @@ export default function InspectionWizardStepSix({ navigation }) {
 
               <TouchableOpacity
                 onPress={() => {
-                  const validDamages = damageImages.filter(
-                    (d) => d.description,
-                  );
-                  if (!validDamages.length) {
+                  const validDamages = damageImages;
+                  if (!validDamages.length || validDamages.some((d) => !isUploadedImage(d.key) || !String(d.description || "").trim())) {
                     Alert.alert(
                       "Validation",
-                      "All images require a description.",
+                      "Each damage entry needs an uploaded photo and a description. Complete or remove incomplete entries.",
                     );
                     return;
                   }
@@ -808,7 +807,7 @@ export default function InspectionWizardStepSix({ navigation }) {
                   "bg-green-700 px-4 py-2 rounded-lg",
                   damageImages.length === 0 && "opacity-50",
                 )}
-                disabled={damageImages.length === 0}
+                disabled={uploading || damageImages.length === 0}
               >
                 <Text style={tw`text-white`}>Save</Text>
               </TouchableOpacity>

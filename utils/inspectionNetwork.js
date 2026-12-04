@@ -11,17 +11,35 @@ export function sanitizeLog(value) {
     return Object.fromEntries(
       Object.entries(value).map(([key, item]) => [
         key,
-        /token|authorization|password|secret|cookie/i.test(key)
+        /token|authorization|password|secret|cookie|api[-_]?key|signature|credential|base64/i.test(
+          key,
+        )
           ? "[REDACTED]"
           : sanitizeLog(item),
       ]),
     );
+  if (typeof value === "string") {
+    try {
+      const parsed = JSON.parse(value);
+      if (parsed && typeof parsed === "object")
+        return JSON.stringify(sanitizeLog(parsed));
+    } catch {}
+    if (/^data:.*;base64,/i.test(value)) return "[BASE64 DATA REDACTED]";
+  }
   return typeof value === "string"
     ? value
         .replace(/(https?:\/\/[^\s?"<>]+)\?[^\s"<>]*/g, "$1?[REDACTED]")
         .replace(/Bearer [A-Za-z0-9._~+\/=-]+/g, "Bearer [REDACTED]")
     : value;
 }
+export const diagnosticBody = (body) => {
+  if (typeof body !== "string") return body;
+  try {
+    return JSON.parse(body);
+  } catch {
+    return body;
+  }
+};
 export const logFailure = (details) =>
   console.error("[inspection-network]", sanitizeLog(details));
 
@@ -84,19 +102,23 @@ export async function inspectionFetch(url, options = {}) {
   let status = 0,
     body = "",
     responseId = requestId;
+  let requestHeaders = {};
+  const responseHeaders = {};
   try {
     const token = await AsyncStorage.getItem("authToken");
+    requestHeaders = {
+      Accept: "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...init.headers,
+      "X-Request-ID": requestId,
+    };
     const response = await fetch(url, {
       ...init,
       signal: controller.signal,
-      headers: {
-        Accept: "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        ...init.headers,
-        "X-Request-ID": requestId,
-      },
+      headers: requestHeaders,
     });
     status = response.status;
+    response.headers?.forEach?.((value, name) => { responseHeaders[name] = value; });
     responseId = response.headers.get("x-request-id") || requestId;
     if (!response.ok) {
       body = await response.text();
@@ -114,7 +136,9 @@ export async function inspectionFetch(url, options = {}) {
       method: init.method || "GET",
       endpoint: safeEndpoint(url),
       status,
+      request: { headers: requestHeaders, body: diagnosticBody(init.body) },
       responseBody: body,
+      responseHeaders,
       error: cause.message,
     });
     if (cause.requestId) throw cause;
@@ -162,7 +186,12 @@ inspectionAxios.interceptors.response.use(
       method: error.config?.method,
       endpoint: safeEndpoint(error.config?.url),
       status,
+      request: {
+        headers: error.config?.headers,
+        body: diagnosticBody(error.config?.data),
+      },
       responseBody: body,
+      responseHeaders: error.response?.headers,
       error: error.message,
     });
     return Promise.reject(

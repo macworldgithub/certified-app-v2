@@ -16,12 +16,18 @@ import SafeAreaWrapper from "../components/SafeAreaWrapper";
 import {
   resetInspection,
   setInspectionData,
+  setImages,
 } from "../redux/slices/inspectionSlice";
 import API_BASE_URL from "../../utils/config";
 import SignedImage from "../components/SignedImage";
 import { inspectionFetch, newRequestId } from "../../utils/inspectionNetwork";
 import { INSPECTION_FLOW } from "../../utils/InspectionFlowConfig";
 import {
+  IMAGE_LABELS,
+  OPTIONAL_IMAGE_KEYS,
+  PHOTO_REQUIREMENTS_TEXT,
+  imageKey,
+  inspectionPhotoIssues,
   inspectionImages,
   isUploadedImage,
   missingInspectionImages,
@@ -39,6 +45,7 @@ export default function ReviewInspection({ navigation }) {
   const submitLock = useRef(false);
   const [tempValues, setTempValues] = useState({});
   const missingImages = missingInspectionImages(inspection);
+  const photoIssues = inspectionPhotoIssues(inspection);
   const {
     _id,
     vin,
@@ -78,10 +85,10 @@ export default function ReviewInspection({ navigation }) {
 
   const handleSubmit = async () => {
     if (submitLock.current) return;
-    if (missingImages.length) {
+    if (photoIssues.length) {
       Alert.alert(
-        "Required Photos Missing",
-        "Add all required vehicle photos below before submitting.",
+        "Photo Requirements",
+        photoIssues.map((issue) => issue.message).join("\n"),
       );
       return;
     }
@@ -116,9 +123,12 @@ export default function ReviewInspection({ navigation }) {
       );
       const response = await inspectionFetch(apiUrl, {
         method: apiMethod,
+        stage: "Inspection submission",
+        timeout: 60000,
         headers: {
           "Content-Type": "application/json",
           "X-Idempotency-Key": idempotencyKey,
+          "X-Inspection-Submission": "true",
         },
         body: serialized,
       });
@@ -270,7 +280,7 @@ export default function ReviewInspection({ navigation }) {
 
   const IMAGE_FIELDS = INSPECTION_FLOW.map((step, index) => ({
     key: step.key,
-    label: step.title,
+    label: IMAGE_LABELS[step.key] || step.title,
     index,
   }));
   const uploadedCount = IMAGE_FIELDS.filter((img) =>
@@ -278,10 +288,7 @@ export default function ReviewInspection({ navigation }) {
   ).length;
 
   const renderImageCard = (label, imageObj, stepIndex) => {
-    const s3Key =
-      typeof imageObj === "string"
-        ? imageObj
-        : imageObj?.analyzedUrl || imageObj?.original || null;
+    const s3Key = isUploadedImage(imageObj) ? imageKey(imageObj) : null;
 
     return (
       <View
@@ -340,6 +347,24 @@ export default function ReviewInspection({ navigation }) {
     );
   };
 
+  const renderOptionalPhoto = (label, value, key, onRemove) => (
+    <View key={key} style={tw`mb-4 border border-gray-200 rounded-xl p-3`}>
+      <Text style={tw`text-gray-800 font-semibold mb-2`}>
+        {label} (Optional)
+      </Text>
+      {isUploadedImage(value) ? (
+        <SignedImage s3Key={imageKey(value)} style={tw`w-full h-32`} />
+      ) : (
+        <Text style={tw`text-red-700`}>
+          Photo not uploaded. Replace or remove it before submitting.
+        </Text>
+      )}
+      <TouchableOpacity onPress={onRemove} style={tw`py-3`}>
+        <Text style={tw`text-red-700`}>Remove optional photo</Text>
+      </TouchableOpacity>
+    </View>
+  );
+
   return (
     <SafeAreaWrapper>
       <SafeAreaView style={tw`flex-1 bg-gray-50`}>
@@ -360,6 +385,26 @@ export default function ReviewInspection({ navigation }) {
           contentContainerStyle={tw`pb-36 px-4`}
           showsVerticalScrollIndicator={false}
         >
+          {renderSection(
+            "Photo Requirements",
+            <>
+              <Text style={tw`text-gray-800 mb-2`}>
+                {PHOTO_REQUIREMENTS_TEXT}
+              </Text>
+              <Text style={tw`text-gray-700`}>
+                Required photos uploaded: {uploadedCount} /{" "}
+                {IMAGE_FIELDS.length}
+              </Text>
+              {photoIssues.map((issue, index) => (
+                <Text
+                  key={`${issue.field}-${index}`}
+                  style={tw`text-red-700 mt-2`}
+                >
+                  {issue.message}
+                </Text>
+              ))}
+            </>,
+          )}
           {/* VEHICLE INFO */}
           {renderSection(
             "Vehicle Information",
@@ -510,6 +555,38 @@ export default function ReviewInspection({ navigation }) {
                 serviceHistoryPresent,
                 ["Yes", "No"],
               )}
+              <Text style={tw`text-gray-600 mt-3`}>
+                Service-book photos are optional. Leaving this section empty
+                does not block submission.
+              </Text>
+              {(inspection.bookImages || []).map((image, index) =>
+                renderOptionalPhoto(
+                  `Service-book photo ${index + 1}`,
+                  image,
+                  `book-${index}`,
+                  () =>
+                    dispatch(
+                      setInspectionData({
+                        field: "bookImages",
+                        value: inspection.bookImages.filter(
+                          (_, itemIndex) => itemIndex !== index,
+                        ),
+                      }),
+                    ),
+                ),
+              )}
+              <TouchableOpacity
+                onPress={() =>
+                  navigation.navigate("InspectionWizardStepFour", {
+                    returnToReview: true,
+                  })
+                }
+                style={tw`py-3`}
+              >
+                <Text style={tw`text-green-800`}>
+                  Add or replace service-book photos — Camera or Gallery
+                </Text>
+              </TouchableOpacity>
             </>,
           )}
 
@@ -523,16 +600,62 @@ export default function ReviewInspection({ navigation }) {
                 damagePresent,
                 ["Yes", "No"],
               )}
-              {damagePresent === "Yes" && damages?.length > 0 && (
+              {damages?.length > 0 && (
                 <View style={tw`mt-2`}>
                   <Text style={tw`text-gray-600 font-medium`}>Damages:</Text>
+                  <Text style={tw`text-gray-600 mb-2`}>
+                    Each damage entry requires an uploaded photo and a
+                    description.
+                  </Text>
                   {damages.map((d, i) => (
-                    <Text key={i} style={tw`text-gray-800 mt-1`}>
-                      • {d.damageDescription} ({d.damageSeverity})
-                    </Text>
+                    <View key={d._id || i} style={tw`mb-3`}>
+                      <Text style={tw`text-gray-800 mt-1`}>
+                        {d.description ||
+                          d.damageDescription ||
+                          "Description required"}{" "}
+                        ({d.severity || d.damageSeverity || "minor"})
+                      </Text>
+                      {isUploadedImage(d.key || d.damageImage) ? (
+                        <SignedImage
+                          s3Key={imageKey(d.key || d.damageImage)}
+                          style={tw`w-full h-32`}
+                        />
+                      ) : (
+                        <Text style={tw`text-red-700`}>
+                          Damage photo required
+                        </Text>
+                      )}
+                      <TouchableOpacity
+                        onPress={() =>
+                          dispatch(
+                            setInspectionData({
+                              field: "damages",
+                              value: damages.filter((_, index) => index !== i),
+                            }),
+                          )
+                        }
+                        style={tw`py-2`}
+                      >
+                        <Text style={tw`text-red-700`}>
+                          Remove damage entry
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
                   ))}
                 </View>
               )}
+              <Text style={tw`text-gray-600 mt-3`}>
+                Extra damage entries are optional. If you add an entry, complete
+                its photo and description.
+              </Text>
+              <TouchableOpacity
+                onPress={() => navigation.navigate("InspectionWizardStepSix")}
+                style={tw`py-3`}
+              >
+                <Text style={tw`text-green-800`}>
+                  Add or edit damage photos — Camera or Gallery
+                </Text>
+              </TouchableOpacity>
               {renderToggleField("Road Test", "roadTest", roadTest, [
                 "Yes",
                 "No",
@@ -558,8 +681,8 @@ export default function ReviewInspection({ navigation }) {
             <>
               <View style={tw`mb-3`}>
                 <Text style={tw`text-gray-700 font-semibold`}>
-                  Required vehicle photos (service-book photos are optional):
-                  Uploaded Images: {uploadedCount} / {IMAGE_FIELDS.length}
+                  Required vehicle photos: {uploadedCount} /{" "}
+                  {IMAGE_FIELDS.length} uploaded
                 </Text>
               </View>
 
@@ -575,6 +698,31 @@ export default function ReviewInspection({ navigation }) {
               })}
             </>,
           )}
+          {renderSection(
+            "Extra Vehicle Photos (Optional)",
+            <>
+              <Text style={tw`text-gray-600 mb-3`}>
+                Extra engine, number plate and interior photos are optional. The
+                18 required photo fields above are separate.
+              </Text>
+              {OPTIONAL_IMAGE_KEYS.filter((key) => images[key] != null).map(
+                (key) =>
+                  renderOptionalPhoto(
+                    IMAGE_LABELS[key],
+                    images[key],
+                    key,
+                    () => {
+                      const updated = { ...inspection.images, [key]: null };
+                      if (key === "interiorFrontImage")
+                        updated.InteriorFront = null;
+                      if (key === "interiorBackImage")
+                        updated.InteriorBack = null;
+                      dispatch(setImages(updated));
+                    },
+                  ),
+              )}
+            </>,
+          )}
         </ScrollView>
 
         {/* SUBMIT BUTTON */}
@@ -584,7 +732,7 @@ export default function ReviewInspection({ navigation }) {
           <TouchableOpacity
             onPress={handleSubmit}
             disabled={
-              submitting || missingImages.length > 0 || editingField !== null
+              submitting || photoIssues.length > 0 || editingField !== null
             }
             style={tw`bg-green-700 py-4 rounded-xl items-center shadow-lg`}
           >
@@ -593,9 +741,11 @@ export default function ReviewInspection({ navigation }) {
                 ? "Submitting..."
                 : missingImages.length
                   ? `Add ${missingImages.length} required photo(s)`
-                  : inspection._id
-                    ? "Save Changes"
-                    : "Submit For Approval"}
+                  : photoIssues.length
+                    ? "Fix attached photos before submitting"
+                    : inspection._id
+                      ? "Save Changes"
+                      : "Submit For Approval"}
             </Text>
           </TouchableOpacity>
         </View>
