@@ -63,6 +63,11 @@ const common = {
   "tailwind-react-native-classnames": tw,
   "react-native-vector-icons/Ionicons": "Icon",
   "../components/AppIcon": "Icon",
+  "../../utils/inspectionAccount": loadFile("utils/inspectionAccount.js", {
+    "@react-native-async-storage/async-storage": {
+      getItem: async () => JSON.stringify({ email: "tech@example.com" }),
+    },
+  }),
   "../components/SafeAreaWrapper": ({ children }) =>
     React.createElement("SafeArea", {}, children),
   "../redux/slices/inspectionSlice": {
@@ -97,10 +102,172 @@ function store(initial) {
     },
   });
 }
+
+test("inspection account uses the current or persisted login and never a legacy test email", async () => {
+  const saved = new Map([
+    ["userData", JSON.stringify({ email: "saved@example.com" })],
+    ["userEmail", "legacy@example.com"],
+  ]);
+  const { getInspectorEmail } = loadFile("utils/inspectionAccount.js", {
+    "@react-native-async-storage/async-storage": {
+      getItem: async (key) => saved.get(key),
+    },
+  });
+  assert.equal(await getInspectorEmail("current@example.com"), "current@example.com");
+  assert.equal(await getInspectorEmail(), "saved@example.com");
+  saved.delete("userData");
+  await assert.rejects(getInspectorEmail(), /sign in again/);
+});
+
+test("old inspections remain alongside new submissions in both lists, including after an app restart", async () => {
+  for (const restarted of [false, true]) {
+    const saved = new Map([
+      ["userData", JSON.stringify({ email: "tech@example.com" })],
+      ["userEmail", "legacy@example.com"],
+    ]);
+    const storage = {
+      getItem: async (key) => saved.get(key),
+      setItem: async (key, value) => saved.set(key, value),
+      removeItem: async (key) => saved.delete(key),
+    };
+    const account = loadFile("utils/inspectionAccount.js", {
+      "@react-native-async-storage/async-storage": storage,
+    });
+    const requirements = loadFile("utils/inspectionRequirements.js", {});
+    const rows = [
+      { _id: "old-id", vin: "OLDVIN", make: "Toyota", carModel: "Historical", year: "2025", inspectorEmail: "muhammadanasrashid18@gmail.com", createdAt: "2025-01-01T00:00:00Z" },
+      { _id: "other-id", vin: "OTHERVIN", make: "Toyota", carModel: "Other account", year: "2026", inspectorEmail: "other@example.com" },
+    ], requests = [], focuses = {}, navigations = [];
+    let readFailure = false;
+    const navigation = { reset: () => focuses.list(), navigate: (...args) => navigations.push(args) };
+    const network = {
+      newRequestId: () => "submit-key",
+      inspectionFetch: async (url, options) => {
+        if (options?.method === "POST") {
+          const row = { ...JSON.parse(options.body), _id: "saved-id", createdAt: "2026-12-04T10:00:00Z" };
+          rows.push(row);
+          return { json: async () => row };
+        }
+        const params = new URL(url).searchParams;
+        requests.push(params);
+        if (readFailure) throw new Error("Inspection connection unavailable");
+        const items = params.get("page") === "1"
+          ? rows.filter((row) => row.inspectorEmail === params.get("email") ||
+            (params.get("includeLegacy") === "true" && row.inspectorEmail === "muhammadanasrashid18@gmail.com"))
+            .filter((row) => !params.get("q") || row.make.includes(params.get("q")))
+            .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+          : [];
+        return { json: async () => ({ items, total: items.length, pages: 3 }) };
+      },
+    };
+    const mocks = {
+      ...common,
+      "react-native": {
+        ...native,
+        StatusBar: "StatusBar",
+        StyleSheet: { create: (value) => value },
+        FlatList: ({ data, renderItem, ...props }) =>
+          React.createElement("List", props, data.map((item) =>
+            React.createElement(React.Fragment, { key: item._id }, renderItem({ item })))),
+      },
+      "react-native-vector-icons/FontAwesome5": "Icon",
+      "../components/CarCard": "CarCard",
+      "../../utils/config": "https://api.example.com",
+      "../../utils/inspectionNetwork": network,
+      "../../utils/inspectionAccount": account,
+      "@react-native-async-storage/async-storage": storage,
+      "lodash.debounce": (callback) => Object.assign(callback, { cancel() {} }),
+    };
+    const loadReadScreen = (file, name) => loadFile(file, {
+      ...mocks,
+      "@react-navigation/native": {
+        useNavigation: () => navigation,
+        useFocusEffect: (callback) => React.useEffect(() => {
+          focuses[name] = callback;
+          return callback();
+        }, [callback]),
+      },
+    }).default;
+    const Home = loadReadScreen("src/Screens/Home.jsx", "home");
+    const List = loadReadScreen("src/Screens/InspectionList.tsx", "list");
+    const Review = loadFile("src/Screens/ReviewInspection.jsx", {
+      ...mocks,
+      "../components/SignedImage": "SignedImage",
+      "../../utils/inspectionRequirements": requirements,
+      "../../utils/InspectionFlowConfig": loadFile("utils/InspectionFlowConfig.js", {}),
+      "../../utils/inspectionSubmission": loadFile("utils/inspectionSubmission.js", {
+        "./inspectionRequirements": requirements,
+      }),
+    }).default;
+    const inspection = { vin: "TESTVIN", make: "Toyota", model: "Corolla", year: "2026", images: {} };
+    const state = restarted
+      ? configureStore({ reducer: () => ({ inspection, auth: { user: null } }) })
+      : store(inspection);
+    const render = (Screen) => create(React.createElement(Provider, { store: state },
+      React.createElement(Screen, { navigation })));
+    let home, list, review;
+    try {
+      await act(async () => { home = render(Home); list = render(List); });
+      assert.equal(requests.length, 2); // one request per screen on entry
+      assert.ok(JSON.stringify(home.toJSON()).includes("Historical"));
+      assert.equal(list.root.findByType("CarCard").props.id, "old-id");
+      await act(async () => text(home, "View all inspections").parent.props.onPress());
+      assert.deepEqual(navigations.at(-1), ["InspectionList"]);
+      await act(async () => { review = render(Review); });
+      await act(async () => { await text(review, "Submit For Approval").parent.props.onPress(); });
+      assert.equal(rows.length, 3);
+      assert.deepEqual(list.root.findAllByType("CarCard").map((card) => card.props.id), ["saved-id", "old-id"]);
+      assert.equal(list.root.findAllByType("CarCard")[0].props.carModel, "Corolla");
+      await act(async () => { focuses.home(); });
+      assert.equal(text(home, "No recent inspections found."), undefined);
+      assert.ok(JSON.stringify(home.toJSON()).includes("Corolla"));
+      assert.ok(JSON.stringify(home.toJSON()).includes("Historical"));
+      assert.ok(requests.every((params) => params.get("email") === "tech@example.com"));
+      assert.ok(requests.every((params) => params.get("includeLegacy") === "true"));
+
+      // Returning from submission/focus must reset pagination to page one.
+      await act(async () => list.root.findByType("List").props.onEndReached());
+      assert.equal(requests.at(-1).get("page"), "2");
+
+      const beforeSearch = requests.length;
+      await act(async () => list.root.findByType("TextInput").props.onChangeText("Toyota"));
+      assert.equal(requests.length, beforeSearch + 1);
+      assert.equal(requests.at(-1).get("q"), "Toyota");
+      assert.equal(requests.at(-1).get("page"), "1");
+
+      // A failed refresh must explain the error and allow retry on both screens.
+      readFailure = true;
+      const previousError = console.error;
+      try {
+        console.error = () => {};
+        await act(async () => { focuses.home(); focuses.list(); });
+      } finally {
+        console.error = previousError;
+      }
+      assert.ok(text(home, "Inspection connection unavailable"));
+      const listError = text(list, "Inspection connection unavailable Tap to retry.");
+      assert.ok(listError);
+      readFailure = false;
+      await act(async () => {
+        await text(home, "Tap to retry").parent.props.onPress();
+        await listError.parent.props.onPress();
+      });
+      assert.equal(text(home, "Inspection connection unavailable"), undefined);
+      assert.equal(text(list, "Inspection connection unavailable Tap to retry."), undefined);
+      assert.deepEqual(list.root.findAllByType("CarCard").map((card) => card.props.id), ["saved-id", "old-id"]);
+      await act(async () => focuses.list());
+      assert.equal(requests.at(-1).get("page"), "1");
+      await act(async () => list.root.findByType("List").props.onEndReached());
+      assert.equal(requests.at(-1).get("page"), "2");
+    } finally {
+      await act(async () => { home?.unmount(); list?.unmount(); review?.unmount(); });
+    }
+  }
+});
 const text = (renderer, value) =>
   renderer.root
     .findAllByType("Text")
-    .find((node) => node.props.children === value);
+    .find((node) => [].concat(node.props.children).join("") === value);
 
 test("front and rear dropdowns independently select and retain 24/23 inches", async () => {
   const requirements = loadFile("utils/inspectionRequirements.js", {});
@@ -390,7 +557,7 @@ test("partial-photo submission omits missing photos, retains uploads on failure 
 });
 test("Market Value uses authenticated transport, a long timeout and the service error reference", async () => {
   const alerts = [],
-    requests = [];
+    requests = [], listRequests = [];
   const row = {
     _id: "inspection-1",
     vin: "TESTVIN12345678901",
@@ -419,9 +586,10 @@ test("Market Value uses authenticated transport, a long timeout and the service 
     },
     "../../utils/config": "https://api.example.com",
     "../../utils/inspectionNetwork": {
-      inspectionFetch: async () => ({
-        json: async () => ({ items: [row], pages: 1 }),
-      }),
+      inspectionFetch: async (url) => {
+        listRequests.push(new URL(url).searchParams);
+        return { json: async () => ({ items: [row], pages: 1 }) };
+      },
       inspectionAxios: {
         get: async (url, options) => {
           requests.push({ url, options });
@@ -449,6 +617,8 @@ test("Market Value uses authenticated transport, a long timeout and the service 
       "https://api.example.com/inspections/inspection-1/predict-price",
     );
     assert.equal(requests[0].options.timeout, 150000);
+    assert.ok(listRequests.length > 0);
+    assert.ok(listRequests.every((params) => params.get("email") === "tech@example.com" && params.get("includeLegacy") === "true"));
     assert.match(alerts.at(-1)[1], /pricing-123/);
     assert.ok(text(renderer, "Market Value")); // busy state reset after failure
     await act(async () => renderer.unmount());
@@ -488,9 +658,9 @@ test("inspection rating preserves the card and displays the actual AI failure re
     },
     "@react-navigation/native": {
       useNavigation: () => ({}),
-      useFocusEffect() {},
+      useFocusEffect: (callback) => React.useEffect(callback, [callback]),
     },
-    "lodash.debounce": (callback) => callback,
+    "lodash.debounce": (callback) => Object.assign(callback, { cancel() {} }),
     "../components/CarCard": "CarCard",
     "../../utils/config": "https://api.example.com",
     "../../utils/inspectionNetwork": {

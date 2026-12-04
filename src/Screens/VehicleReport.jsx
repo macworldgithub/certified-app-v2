@@ -24,6 +24,7 @@ import AppIcon from "../components/AppIcon";
 import { Buffer } from "buffer";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import API_BASE_URL from "../../utils/config";
+import { getInspectorEmail } from "../../utils/inspectionAccount";
 
 export default function VehicleReport() {
   const navigation = useNavigation();
@@ -49,17 +50,17 @@ export default function VehicleReport() {
   const [adjustedData, setAdjustedData] = useState(null);
   const [adjustingId, setAdjustingId] = useState(null);
 
-  const email = "muhammadanasrashid18@gmail.com";
   const limit = 10;
 
   const fetchInspections = async (search, pageNumber = 1, append = false) => {
     try {
       if (pageNumber === 1 && !append) setLoading(true);
       if (pageNumber > 1) setLoadingMore(true);
+      const email = await getInspectorEmail();
 
       let url = `${API_BASE_URL}/inspections?email=${encodeURIComponent(
         email,
-      )}&sortBy=createdAt&sortOrder=desc&page=${pageNumber}&limit=${limit}`;
+      )}&includeLegacy=true&sortBy=createdAt&sortOrder=desc&page=${pageNumber}&limit=${limit}`;
 
       if (search && search.trim().length > 0) {
         url += `&q=${encodeURIComponent(search)}`;
@@ -87,6 +88,7 @@ export default function VehicleReport() {
 
       const updatedData = append ? [...data, ...merged] : merged;
       setData(updatedData);
+      setPage(pageNumber);
       setHasMore(pageNumber < json.pages);
       await AsyncStorage.setItem("vehicleReports", JSON.stringify(updatedData));
     } catch (err) {
@@ -434,7 +436,7 @@ export default function VehicleReport() {
                 >
                   <View style={tw`flex-row justify-between items-center`}>
                     <Text style={tw`font-bold mb-2`}>
-                      {item.make} {item.Model || item.model} ({item.year})
+                      {item.make} {item.carModel || item.Model || item.model} ({item.year})
                     </Text>
                     <Text style={tw`font-bold`}>
                       {item.overallRating ?? 0}/10

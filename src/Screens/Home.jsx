@@ -181,7 +181,7 @@ import { inspectionFetch } from "../../utils/inspectionNetwork";
 //   );
 // }
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useCallback, useRef } from "react";
 import {
   View,
   Text,
@@ -196,9 +196,9 @@ import FontAwesome5 from "react-native-vector-icons/FontAwesome5";
 import { useNavigation, useFocusEffect } from "@react-navigation/native";
 import SafeAreaWrapper from "../components/SafeAreaWrapper";
 import AppIcon from "../components/AppIcon";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import { getInspectorEmail } from "../../utils/inspectionAccount";
 import API_BASE_URL from "../../utils/config";
-import { useDispatch } from "react-redux";
+import { useDispatch, useSelector } from "react-redux";
 import { resetInspection, resetInspectionData } from "../redux/slices/inspectionSlice";
 
 // --- DATA ---
@@ -231,39 +231,42 @@ const quickActions = [
 export default function Home() {
   const navigation = useNavigation();
   const dispatch = useDispatch();
+  const userEmail = useSelector((state) => state.auth.user?.email);
   const [recentInspections, setRecentInspections] = useState([]);
   const [totalInspections, setTotalInspections] = useState(0);
   const [loadingInspections, setLoadingInspections] = useState(true);
+  const [inspectionError, setInspectionError] = useState(null);
+  const latestRequest = useRef(0);
 
   const fetchRecentInspections = useCallback(async () => {
+    const request = ++latestRequest.current;
     try {
       setLoadingInspections(true);
-      const email = await AsyncStorage.getItem("userEmail");
-      const targetEmail = email || "muhammadanasrashid18@gmail.com";
+      setInspectionError(null);
+      const targetEmail = await getInspectorEmail(userEmail);
       const url = `${API_BASE_URL}/inspections?email=${encodeURIComponent(
         targetEmail,
-      )}&sortBy=createdAt&sortOrder=desc&page=1&limit=5`;
+      )}&includeLegacy=true&sortBy=createdAt&sortOrder=desc&page=1&limit=5`;
       const res = await inspectionFetch(url, { headers: { accept: "application/json" } });
       const json = await res.json();
+      if (request !== latestRequest.current) return;
       const items = json.items || [];
       setTotalInspections(json.total || 0);
       setRecentInspections(items);
     } catch (err) {
+      if (request !== latestRequest.current) return;
       console.error("Error fetching recent inspections:", err);
+      setInspectionError(err.message || "Unable to load recent inspections.");
     } finally {
-      setLoadingInspections(false);
+      if (request === latestRequest.current) setLoadingInspections(false);
     }
-  }, []);
-
-  // Fetch on mount
-  useEffect(() => {
-    fetchRecentInspections();
-  }, [fetchRecentInspections]);
+  }, [userEmail]);
 
   // Refresh when screen comes into focus
   useFocusEffect(
     useCallback(() => {
       fetchRecentInspections();
+      return () => { latestRequest.current += 1; };
     }, [fetchRecentInspections]),
   );
 
@@ -343,13 +346,23 @@ export default function Home() {
         ))}
 
         {/* Recent Inspections */}
-        <Text style={tw` font-bold text-lg mt-6`}>Recent Inspections</Text>
+        <View style={tw`flex-row justify-between items-center mt-6`}>
+          <Text style={tw`font-bold text-lg`}>Recent Inspections</Text>
+          <TouchableOpacity onPress={() => navigation.navigate("InspectionList")}>
+            <Text style={tw`text-green-700`}>View all inspections</Text>
+          </TouchableOpacity>
+        </View>
         {loadingInspections ? (
           <ActivityIndicator
             size="small"
             color="#22c55e"
             style={tw`mt-4`}
           />
+        ) : inspectionError ? (
+          <TouchableOpacity onPress={fetchRecentInspections} style={tw`mt-3`}>
+            <Text style={tw`text-red-600 text-sm`}>{inspectionError}</Text>
+            <Text style={tw`text-green-700 mt-2`}>Tap to retry</Text>
+          </TouchableOpacity>
         ) : recentInspections.length === 0 ? (
           <Text style={tw`text-gray-500 text-sm mt-3`}>
             No recent inspections found.

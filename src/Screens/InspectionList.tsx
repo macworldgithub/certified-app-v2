@@ -392,7 +392,7 @@ import { inspectionFetch } from "../../utils/inspectionNetwork";
 // });
 
 // @ts-nocheck
-import React, { useState, useCallback, useEffect } from "react";
+import React, { useState, useCallback, useEffect, useRef, useMemo } from "react";
 import { useFocusEffect } from "@react-navigation/native";
 import {
   View,
@@ -406,19 +406,20 @@ import {
 import { useNavigation, NavigationProp } from "@react-navigation/native";
 import debounce from "lodash.debounce";
 import CarCard from "../components/CarCard";
-import { useDispatch } from "react-redux";
+import { useDispatch, useSelector } from "react-redux";
 import {
   setInspection,
   setInspectionData,
 } from "../redux/slices/inspectionSlice";
 import SafeAreaWrapper from "../components/SafeAreaWrapper";
 import API_BASE_URL from "../../utils/config";
+import { getInspectorEmail } from "../../utils/inspectionAccount";
 
 type CarItem = {
   _id: string;
   vin: string;
   make: string;
-  Model: string;
+  carModel: string;
   year: string;
   mileAge: number;
   inspectorEmail: string;
@@ -429,6 +430,7 @@ type CarItem = {
 export default function InspectionList() {
   const navigation = useNavigation<NavigationProp<{ InspectionWizardStepOne: undefined; ViewInspection: { id: string } }>>();
   const dispatch = useDispatch();
+  const userEmail = useSelector((state) => state.auth.user?.email);
   const [query, setQuery] = useState("");
   const [data, setData] = useState<CarItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -437,23 +439,28 @@ export default function InspectionList() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [selectedVin, setSelectedVin] = useState<string | null>(null);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
+  const [inspectionError, setInspectionError] = useState<string | null>(null);
+  const latestRequest = useRef(0);
+  const [search, setSearch] = useState("");
 
-  const email = "muhammadanasrashid18@gmail.com";
   const limit = 10;
 
   // API call
-  const fetchInspections = async (
+  const fetchInspections = useCallback(async (
     search?: string,
     pageNumber: number = 1,
     append: boolean = false,
   ) => {
+    const request = ++latestRequest.current;
     try {
       if (pageNumber === 1 && !append) setLoading(true);
       if (pageNumber > 1) setLoadingMore(true);
+      setInspectionError(null);
+      const email = await getInspectorEmail(userEmail);
 
       let url = `${API_BASE_URL}/inspections?email=${encodeURIComponent(
         email,
-      )}&sortBy=createdAt&sortOrder=desc&page=${pageNumber}&limit=${limit}`;
+      )}&includeLegacy=true&sortBy=createdAt&sortOrder=desc&page=${pageNumber}&limit=${limit}`;
 
       if (search && search.trim().length > 0) {
         url += `&q=${encodeURIComponent(search)}`;
@@ -464,49 +471,50 @@ export default function InspectionList() {
       });
 
       const json = await res.json();
+      if (request !== latestRequest.current) return;
       const items = json.items || [];
 
       setData((prev) => (append ? [...prev, ...items] : items));
+      setPage(pageNumber);
       setHasMore(pageNumber < json.pages);
     } catch (err) {
+      if (request !== latestRequest.current) return;
       console.error("Error fetching inspections:", err);
+      setInspectionError(err.message || "Unable to load inspections.");
     } finally {
-      setLoading(false);
-      setLoadingMore(false);
+      if (request === latestRequest.current) {
+        setLoading(false);
+        setLoadingMore(false);
+      }
     }
-  };
-
-  // Initial fetch
-  useEffect(() => {
-    fetchInspections(query, 1, false);
-  }, []);
+  }, [userEmail]);
 
   // Refresh on focus
   useFocusEffect(
     useCallback(() => {
-      fetchInspections(query, 1, false);
-    }, [query]),
+      fetchInspections(search, 1, false);
+      return () => { latestRequest.current += 1; };
+    }, [fetchInspections, search]),
   );
 
   // Debounced search
-  const debouncedFetch = useCallback(
+  const debouncedSearch = useMemo(() =>
     debounce((text: string) => {
-      setPage(1);
-      fetchInspections(text, 1, false);
+      setSearch(text);
     }, 500),
     [],
   );
+  useEffect(() => () => debouncedSearch.cancel(), [debouncedSearch]);
 
   const handleChange = (text: string) => {
     setQuery(text);
-    debouncedFetch(text);
+    debouncedSearch(text);
   };
 
   const loadMore = () => {
-    if (!loadingMore && hasMore) {
+    if (!loading && !loadingMore && !inspectionError && query === search && hasMore) {
       const nextPage = page + 1;
-      setPage(nextPage);
-      fetchInspections(query, nextPage, true);
+      fetchInspections(search, nextPage, true);
     }
   };
 
@@ -607,7 +615,7 @@ export default function InspectionList() {
       <View style={styles.container}>
         {/* Header */}
         <View style={styles.header}>
-          <Text style={styles.title}>Test Inspector</Text>
+          <Text style={styles.title}>Inspections</Text>
           <TouchableOpacity
             style={styles.addBtn}
             onPress={() =>
@@ -628,6 +636,11 @@ export default function InspectionList() {
         />
 
         {/* List */}
+        {inspectionError && (
+          <TouchableOpacity onPress={() => fetchInspections(search, 1, false)}>
+            <Text style={styles.noData}>{inspectionError} Tap to retry.</Text>
+          </TouchableOpacity>
+        )}
         {loading ? (
           <ActivityIndicator size="large" style={{ marginTop: 20 }} />
         ) : (
@@ -639,7 +652,7 @@ export default function InspectionList() {
                 id={item._id}
                 vin={item.vin}
                 make={item.make}
-                carModel={item.Model}
+                carModel={item.carModel}
                 year={item.year}
                 mileage={item.mileAge}
                 rating={item.overallRating}
@@ -655,7 +668,7 @@ export default function InspectionList() {
                 onRating={(id, vin) => handleAnalyzeInspection(id, vin)}
               />
             )}
-            ListEmptyComponent={
+            ListEmptyComponent={inspectionError ? null :
               <Text style={styles.noData}>
                 {query.length > 0
                   ? "No results found"
